@@ -2,6 +2,7 @@
 import argparse
 import csv
 import random
+from operator import itemgetter
 import sys
 from dataclasses import dataclass
 from functools import cache
@@ -27,17 +28,35 @@ def play(board, action):
     return board[:action] + mark + board[action + 1:]
 
 
+# Each permutation lists the original indices in transformed board order.
+D4 = tuple(tuple(map(int, order)) for order in (
+    '012345678', '630741852', '876543210', '258147036',
+    '210543876', '678345012', '036147258', '852741630'))
+TRANSFORMS = [(itemgetter(*p), tuple(p.index(i) for i in range(9))) for p in D4]
+VARIANTS = ('heat', 'decay', 'negative', 'symmetry', 'combined')
+
+
+def canonical(board):
+    # Keep all ties so equivalent actions on a symmetric board share a cell.
+    forms = [(''.join(transform(board)), mapping) for transform, mapping in TRANSFORMS]
+    state = min(form for form, _ in forms)
+    maps = [mapping for form, mapping in forms if form == state]
+    if len(maps) == 1:
+        return state, maps[0]
+    return state, tuple(map(min, zip(*maps)))
+
+
 @dataclass(slots=True)
 class Cell:
     state: str
     action: int
     value: float
-    heat: int = 0
+    heat: float = 0.0
 
 
 class Memory:
     def __init__(self, size, policy, seed):
-        if size < 0 or policy not in ('random', 'fifo', 'heat'):
+        if size < 0 or policy not in ('random', 'fifo', *VARIANTS):
             raise ValueError('invalid memory configuration')
         self.slots = [None] * size
         self.index = {}
@@ -45,17 +64,49 @@ class Memory:
         self.policy = policy
         self.rng = random.Random(seed)
 
+        self.symmetry = policy in ('symmetry', 'combined')
+        self.decay = policy in ('decay', 'combined')
+        self.negative = policy in ('negative', 'combined')
+        self.games = 0
+        self.replaced = set()
+
+    def coordinates(self, board):
+        return canonical(board) if self.symmetry else (board, range(9))
+
+    def key(self, board, action):
+        state, mapping = self.coordinates(board)
+        return state, mapping[action]
+
     def best(self, board):
         actions = moves(board)
-        values = [cell.value if (cell := self.index.get((board, a))) else 0
+        state, mapping = self.coordinates(board)
+        values = [cell.value if (cell := self.index.get((state, mapping[a]))) else 0
                   for a in actions]
         top = max(values)
         return [a for a, v in zip(actions, values) if v == top]
 
+    def touch(self, board, action):
+        state, mapping = self.coordinates(board)
+        keys = {(state, mapping[action])}
+        if self.negative:
+            for a in moves(board):
+                key = state, mapping[a]
+                if key in self.index and self.index[key].value < 0:
+                    keys.add(key)
+        for key in keys:
+            if key in self.index:
+                self.index[key].heat += 1
+
+    def finish_game(self):
+        self.games += 1
+        if self.decay and self.games % 100 == 0:
+            for cell in self.index.values():
+                cell.heat *= 0.95
+
     def learn(self, board, action, reward):
         if not self.slots:
             return
-        key = board, action
+        key = self.key(board, action)
         if key in self.index:
             cell = self.index[key]
             cell.value += 0.2 * (reward - cell.value)
@@ -71,9 +122,11 @@ class Memory:
                 cold = min(c.heat for c in self.slots)
                 i = self.rng.choice([j for j, c in enumerate(self.slots)
                                      if c.heat == cold])
+            self.replaced.add(i)
             old = self.slots[i]
             del self.index[old.state, old.action]
-        self.slots[i] = self.index[key] = Cell(board, action, float(reward))
+        initial_heat = 1.0 if self.decay else 0.0
+        self.slots[i] = self.index[key] = Cell(*key, float(reward), initial_heat)
 
 
 def train_game(mem, rng, side):
@@ -84,9 +137,8 @@ def train_game(mem, rng, side):
         if turn == side:
             explore = rng.random() < 0.1
             action = rng.choice(moves(board) if explore else mem.best(board))
-            cell = mem.index.get((board, action))
-            if cell and not explore:
-                cell.heat += 1
+            if not explore:
+                mem.touch(board, action)
             trajectory.append((board, action))
         else:
             action = rng.choice(moves(board))
@@ -94,6 +146,7 @@ def train_game(mem, rng, side):
         turn = -turn
     for state, action in trajectory:
         mem.learn(state, action, score * side)
+    mem.finish_game()
 
 
 def key_positions():
@@ -131,7 +184,7 @@ def evaluate(mem, keys):
 
     rates = [(x + o) / 2 for x, o in zip(outcomes(START, True), outcomes(START, False))]
     outcomes.cache_clear()
-    stored = sum(pair in mem.index for pair in keys.items())
+    stored = sum(mem.key(*pair) in mem.index for pair in keys.items())
     correct = 0
     for board, action in keys.items():
         best = mem.best(board)
@@ -146,22 +199,27 @@ def main():
     parser.add_argument('--games', type=int, default=10000)
     parser.add_argument('--every', type=int, default=1000)
     parser.add_argument('--seeds', type=int, default=3)
+    parser.add_argument('--compare', action='store_true', help='compare heat variants')
     args = parser.parse_args()
     if min(*args.sizes, args.games, args.every, args.seeds) < 1:
         parser.error('all arguments must be positive')
     keys = key_positions()
     out = csv.writer(sys.stdout, lineterminator='\n')
-    out.writerow('policy,size,seed,games,win_pct,draw_pct,loss_pct,stored_pct,safe_pct'.split(','))
-    out.writerow(['no_memory', 0, 0, 0, *evaluate(Memory(0, 'fifo', 0), keys)])
+    policies = VARIANTS if args.compare else ('random', 'fifo', 'heat')
+    extra = ['replaced_slots'] if args.compare else []
+    out.writerow('policy,size,seed,games,win_pct,draw_pct,loss_pct,stored_pct,safe_pct'.split(',') + extra)
+    out.writerow(['no_memory', 0, 0, 0, *evaluate(Memory(0, 'fifo', 0), keys), *([0] if args.compare else [])])
     for size in args.sizes:
         for seed in range(args.seeds):
-            for policy in ('random', 'fifo', 'heat'):
+            for policy in policies:
                 mem = Memory(size, policy, seed + 1000000)
                 rng = random.Random(seed)
                 for game in range(1, args.games + 1):
                     train_game(mem, rng, 1 if game % 2 else -1)
                     if game % args.every == 0 or game == args.games:
-                        out.writerow([policy, size, seed, game, *evaluate(mem, keys)])
+                        stats = [len(mem.replaced)] if args.compare else []
+                        out.writerow([policy, size, seed, game, *evaluate(mem, keys), *stats])
+                        mem.replaced.clear()
                         sys.stdout.flush()
 
 
