@@ -69,6 +69,7 @@ class Memory:
         self.negative = policy in ('negative', 'combined')
         self.games = 0
         self.replaced = set()
+        self.evictions = 0
 
     def coordinates(self, board):
         return canonical(board) if self.symmetry else (board, range(9))
@@ -122,6 +123,7 @@ class Memory:
                 cold = min(c.heat for c in self.slots)
                 i = self.rng.choice([j for j, c in enumerate(self.slots)
                                      if c.heat == cold])
+            self.evictions += 1
             self.replaced.add(i)
             old = self.slots[i]
             del self.index[old.state, old.action]
@@ -129,7 +131,7 @@ class Memory:
         self.slots[i] = self.index[key] = Cell(*key, float(reward), initial_heat)
 
 
-def train_game(mem, rng, side):
+def train_game(mem, rng, side, *, misere=False):
     board = START
     trajectory = []
     turn = 1
@@ -144,6 +146,8 @@ def train_game(mem, rng, side):
             action = rng.choice(moves(board))
         board = play(board, action)
         turn = -turn
+    if misere:
+        score = -score
     for state, action in trajectory:
         mem.learn(state, action, score * side)
     mem.finish_game()
