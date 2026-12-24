@@ -55,6 +55,8 @@ class Cell:
 
 
 class Memory:
+    explore = 0.1
+
     def __init__(self, size, policy, seed):
         if size < 0 or policy not in ('random', 'fifo', *VARIANTS):
             raise ValueError('invalid memory configuration')
@@ -102,7 +104,14 @@ class Memory:
         self.games += 1
         if self.decay and self.games % 100 == 0:
             for cell in self.index.values():
-                cell.heat *= 0.95
+                cell.heat *= self.cooling_factor()
+
+    def cooling_factor(self):
+        return 0.95
+
+    def update_game(self, trajectory, reward):
+        for state, action in trajectory:
+            self.learn(state, action, reward)
 
     def learn(self, board, action, reward):
         if not self.slots:
@@ -137,7 +146,7 @@ def train_game(mem, rng, side, *, misere=False):
     turn = 1
     while (score := result(board)) is None:
         if turn == side:
-            explore = rng.random() < 0.1
+            explore = rng.random() < mem.explore
             action = rng.choice(moves(board) if explore else mem.best(board))
             if not explore:
                 mem.touch(board, action)
@@ -148,8 +157,7 @@ def train_game(mem, rng, side, *, misere=False):
         turn = -turn
     if misere:
         score = -score
-    for state, action in trajectory:
-        mem.learn(state, action, score * side)
+    mem.update_game(trajectory, score * side)
     mem.finish_game()
 
 
