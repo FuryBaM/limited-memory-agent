@@ -56,6 +56,7 @@ class Cell:
 
 class Memory:
     explore = 0.1
+    cell_type = Cell
 
     def __init__(self, size, policy, seed):
         if size < 0 or policy not in ('random', 'fifo', *VARIANTS):
@@ -137,7 +138,7 @@ class Memory:
             old = self.slots[i]
             del self.index[old.state, old.action]
         initial_heat = 1.0 if self.decay else 0.0
-        self.slots[i] = self.index[key] = Cell(*key, float(reward), initial_heat)
+        self.slots[i] = self.index[key] = self.cell_type(*key, float(reward), initial_heat)
 
 
 def train_game(mem, rng, side, *, misere=False):

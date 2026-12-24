@@ -15,8 +15,8 @@ INTERVAL = 500
 
 
 class Surprise(Memory):
-    def __init__(self, seed, adaptive):
-        super().__init__(200, 'decay', seed)
+    def __init__(self, seed, adaptive, size=200):
+        super().__init__(size, 'decay', seed)
         self.symmetry = True
         self.adaptive = adaptive
         self.errors = deque(maxlen=100)
@@ -31,7 +31,7 @@ class Surprise(Memory):
     def cooling_factor(self):
         return 1 - 0.05 * (1 + self.surprise)
 
-    def update_game(self, trajectory, reward):
+    def observe(self, trajectory, reward):
         # Read every prediction before any insertion can evict it.
         for board, action in trajectory:
             cell = self.index.get(self.key(board, action))
@@ -42,6 +42,9 @@ class Surprise(Memory):
                 self.error_count += 1
         if self.errors:
             self.surprise = sum(self.errors) / len(self.errors)
+
+    def update_game(self, trajectory, reward):
+        self.observe(trajectory, reward)
         super().update_game(trajectory, reward)
 
 
