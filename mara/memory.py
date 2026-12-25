@@ -30,6 +30,7 @@ class Speaker:
     turns: int = 0
     last_context: str | None = None
     pending_turn: Trace | None = None
+    recent_replies: tuple[str, ...] = ()
     pending: tuple[str, tuple] | None = None
 
     @property

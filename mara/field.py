@@ -36,6 +36,7 @@ class Trace:
     surprise: float
     recovery: float = 0.
     tokens: tuple[str, ...] = ()
+    habits: tuple[str, ...] = ()
 
     @property
     def signature(self):

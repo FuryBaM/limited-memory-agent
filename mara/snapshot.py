@@ -16,31 +16,33 @@ from .memory import Speaker, projection
 from . import legacy
 from .signals import valid_context
 from .lexicon import Association, CAPACITY, BANDS, valid_token
+from .habits import LIMIT, Habit, valid_key
 
-VERSION = 17
+VERSION = 18
 
 
 def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def save(m, field, path, lexicon):
+def save(m, field, path, lexicon, habits):
     path = Path(path)
     def layer(table):
         # Preserve insertion order for ties during eviction.
         return [[sid, *node, asdict(c)] for (sid, node), c in table.items()]
 
+    has_voice = bool(habits) or habits.frozen != field.frozen
     data = dict(version=VERSION, limit=m.limit, clock=m.clock, peak=m.peak,
                 seeds=[[*node, c.benefit, c.harm] for node, c in m.priors.items()],
                 speakers={sid: {f.name: getattr(s, f.name) for f in fields(Speaker)
-                                if f.name not in ('pending', 'pending_turn')} for sid, s in m.speakers.items()},
+                                if f.name not in ('pending', 'pending_turn', 'recent_replies')} for sid, s in m.speakers.items()},
                 fast=layer(m.fast), archive=layer(m.archive))
     data['field'] = dict(seed=field.seed, frozen=field.frozen, plastic_frozen=field.plastic_frozen, parameters=[
         [context, action, asdict(param)]
         for table in (field.active, field.plastic)
         for (context, action), param in table.items()])
     # Keep writing the compatible V14 representation if no new metadata is needed.
-    if field.encounters or field.energy != 1. or field.regen != DEFAULT_REGEN:
+    if has_voice or field.encounters or field.energy != 1. or field.regen != DEFAULT_REGEN:
         data['field'].update(pruned=field.pruned, energy=field.energy, regen=field.regen,
                              encounters=field.encounters, skipped=field.skipped, energy_sum=field.energy_sum)
     elif field.pruned or legacy.report(field).scores:
@@ -48,9 +50,13 @@ def save(m, field, path, lexicon):
         data['field']['pruned'] = field.pruned
     else:
         data['version'] = 14
+    if has_voice:
+        data['habits'] = [[key, asdict(h)] for key, h in habits.entries.items()]
+        data['habits_frozen'] = habits.frozen
     if data['version'] == VERSION:
-        if lexicon or any(isinstance(k, tuple) and k[-1] in BANDS
-                          for k, _, _ in data['field']['parameters']):
+        if has_voice or lexicon or any(isinstance(k, tuple) and k[-1] in BANDS
+                                      for k, _, _ in data['field']['parameters']):
+            data['version'] = VERSION if has_voice else 17
             data['assoc'] = [[token, asdict(entry)] for token, entry in lexicon.entries.items()]
         else:
             data['version'] = 16
@@ -99,6 +105,10 @@ def restore(cls, data):
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if version >= 18:
+        extra.update(('habits', 'habits_frozen'))
+        require(type(data['habits']) is list and len(data['habits']) <= LIMIT)
+        require(type(data['habits_frozen']) is bool)
     if version >= 17:
         extra.add('assoc')
         require(type(data['assoc']) is list and len(data['assoc']) <= CAPACITY)
@@ -128,7 +138,7 @@ def restore(cls, data):
     m.clock, m.peak = data['clock'], data['peak']
     for sid, state in data['speakers'].items():
         identity(sid)
-        excluded = {'pending', 'pending_turn'}
+        excluded = {'pending', 'pending_turn', 'recent_replies'}
         if version < 13:
             excluded.add('last_context')
         require(type(state) is dict and set(state) == {f.name for f in fields(Speaker)} - excluded)
@@ -172,6 +182,16 @@ def restore(cls, data):
                                   (entry.variance, 0, 4), (entry.consistency, -1, 1)):
                 require(type(value) in (int, float) and lo <= value <= hi)
             core.lexicon._entries[token] = entry
+    core.habits.frozen = data.get('habits_frozen', core.field.frozen)
+    if version >= 18:
+        for key, state in data['habits']:
+            require(valid_key(key) and key not in core.habits.entries)
+            require(type(state) is dict and set(state) == {'score', 'heat', 'hits'})
+            habit = Habit(**state)
+            integer(habit.hits, 1, m.clock)
+            require(type(habit.score) in (int, float) and -4 <= habit.score <= 4)
+            require(type(habit.heat) in (int, float) and 0 <= habit.heat <= 20)
+            core.habits._entries[key] = habit
     return core
 
 

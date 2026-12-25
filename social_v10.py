@@ -1,4 +1,4 @@
-"""V17 local chat and legacy V10 evaluation fixtures."""
+"""V18 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
@@ -45,7 +45,7 @@ def chat(state=None, adapter: InputAdapter | None = None):
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /слова   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /речь   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = input(f'{sid}> ').strip()
@@ -59,6 +59,12 @@ def chat(state=None, adapter: InputAdapter | None = None):
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd == '/речь':
+                rows = sorted(core.habits.weights(), key=lambda row: -row[2])
+                print(f'Привычки {len(rows)}/{core.habits.capacity}   habit={core.habits.dominant()}')
+                for key, score, heat, hits in rows:
+                    print(f'  {key} score={score:+.3f} heat={heat:.2f} hits={hits}')
                 continue
             if cmd == '/слова':
                 report = core.build_self_report()
@@ -104,7 +110,7 @@ def chat(state=None, adapter: InputAdapter | None = None):
                   f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
                   f'energy={core.energy:.2f} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
                   f'lex={len(core.lexicon)}/{core.lexicon.capacity} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
-                  f'prev_delta={delta} pruned={brain["pruned"]}')
+                  f'habit={core.habits.dominant()} prev_delta={delta} pruned={brain["pruned"]}')
             if text:
                 print(text)
     except (EOFError, KeyboardInterrupt):

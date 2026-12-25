@@ -94,3 +94,20 @@ class SelfReport:
     assoc_capacity: int = 500
     negative_tokens: tuple[str, ...] = ()
     positive_tokens: tuple[str, ...] = ()
+    dominant_habit: str = 'dry'
+
+
+@dataclass(frozen=True, slots=True)
+class SpeechPlan:
+    action: str
+    energy_band: str
+    surprise_band: str = 'low'
+    contradiction: str = 'none'
+    assoc_band: str = 'neutral'
+    salient_token: str | None = None
+    habit_weights: tuple[tuple[str, float, float, int], ...] = ()
+    recent_replies: tuple[str, ...] = ()
+    opener: str = 'dry'
+    rhythm: str = 'short'
+    reason: str = ''
+    variant: int = 0

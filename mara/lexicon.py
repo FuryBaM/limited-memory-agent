@@ -98,3 +98,17 @@ class AssociativeLexicon:
 
 def assoc_band(score):
     return 'negative' if score <= -.25 else 'positive' if score >= .25 else 'neutral'
+
+
+def salient(entries, tokens, action, band):
+    words = [t for t in tokens if t.isalpha() and len(t) <= 32]
+    if action != 'engage' and band != 'negative':
+        return None
+    sign = 1 if action == 'engage' else -1
+    learned = [t for t in words if t in entries and sign * entries[t].evidence() >= .25]
+    if learned:
+        return max(learned, key=lambda t: (entries[t].heat, len(t)))
+    if action == 'engage':
+        rare = [t for t in words if t not in entries or entries[t].hits <= 1]
+        return max(rare, key=len, default=None)
+    return None

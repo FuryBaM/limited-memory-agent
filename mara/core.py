@@ -1,11 +1,12 @@
 """Local social policy. No simulator, text matching or language model."""
 from dataclasses import replace
-from .lexicon import AssociativeLexicon, assoc_band, read_tokens
+from .lexicon import AssociativeLexicon, assoc_band, read_tokens, salient
+from .habits import SpeechHabits
 from secrets import token_hex
 from threading import RLock
 
 from .context import contextual_features
-from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, identity
+from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, SpeechPlan, identity
 from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
@@ -21,6 +22,7 @@ def impulse(mode,intent,trust,reasons,changes=()):
 
 class SocialCore:
     def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN):
+        self.habits = SpeechHabits(frozen)
         self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
@@ -32,16 +34,58 @@ class SocialCore:
 
     def build_self_report(self) -> SelfReport:
         with self._lock:
-            return replace(self.field.report(), assoc_count=len(self.lexicon),
+            return replace(self.field.report(), dominant_habit=self.habits.dominant(), assoc_count=len(self.lexicon),
                            negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
 
     def save(self, path):
         with self._lock:
-            snapshot.save(self.memory, self.field, path, self.lexicon)
+            snapshot.save(self.memory, self.field, path, self.lexicon, self.habits)
 
     @classmethod
     def load(cls, path):
         return snapshot.load(cls, path)
+
+    def build_speech_plan(self, sid, decision):
+        """Snapshot the current action while the caller holds the turn lock."""
+        if not decision.allow_speech:
+            raise ValueError('speech gate closed')
+        with self._lock:
+            speaker = self.memory.speakers[sid]
+            trace = speaker.pending_turn
+            action = 'engage' if decision.intent == 'reply' else decision.intent
+            signal = trace.signature if trace and isinstance(trace.signature, tuple) else None
+            surprise, conflict = signal[:2] if signal else ('low', 'none')
+            energy = 'low' if self.energy < .30 else 'high' if self.energy > .70 else 'mid'
+            reason = ''
+            if action == 'refuse':
+                causes = decision.reason_nodes
+                if 'contradiction=1' in causes:
+                    reason = 'conflict'
+                elif any('coercion' in n for n in causes):
+                    reason = 'force'
+                elif any('pressure' in n for n in causes):
+                    reason = 'pressure'
+            token = salient(self.lexicon.entries, trace.tokens if trace else (),
+                            action, self.field.assoc_band)
+            variant = int(digest(self.field.seed, self.memory.clock, action, signal,
+                                 len(self.field.active))[:12], 16)
+            opener, rhythm = 'dry', 'short'
+            if trace and energy != 'low':
+                # A supported action needs fewer exploratory variations.
+                support = max((p.heat * max(0., p.weight)
+                               for key in (*trace.keys, (signal, action))
+                               if (p := self.field.active.get(key))), default=0.)
+                opener, rhythm = self.habits.choose(action, surprise, variant, support)
+            return SpeechPlan(action, energy, surprise, conflict, self.field.assoc_band,
+                              token, self.habits.weights(), speaker.recent_replies,
+                              opener, rhythm, reason, variant)
+
+    def record_speech(self, sid, plan, text):
+        speaker = self.memory.speakers[sid]
+        speaker.recent_replies = (*speaker.recent_replies[-4:], text)
+        if speaker.pending_turn and plan.energy_band != 'low':
+            keys = plan.opener, f'{plan.action}/{plan.surprise_band}/{plan.rhythm}'
+            speaker.pending_turn = replace(speaker.pending_turn, habits=keys)
 
     def process_with_token(self,packet):
         """Return receipt separately so the speech contract never carries credentials."""
@@ -72,6 +116,7 @@ class SocialCore:
             s = self.memory.speakers[speaker_id]
             s.pending = None
             s.pending_turn = None
+            s.recent_replies = ()
             if s.locked:
                 s.locked = False
                 s.cold = True
@@ -92,6 +137,8 @@ class SocialCore:
                 raise ValueError('invalid, stale or foreign action_token')
             self.field.tick()
             self.lexicon.tick()
+            if not self.field.frozen:
+                self.habits.tick()
             if s is None:
                 if not m.room(3):
                     return impulse('SILENCE','none',0.,['capacity'])
@@ -173,6 +220,8 @@ class SocialCore:
                                   signature=signature, safe=bool(active) and h < .15 and b > .55)
             if self.field.prev_delta is not None:
                 self.lexicon.settle(s.pending_turn.tokens, self.field.prev_delta)
+                if not self.field.frozen:
+                    self.habits.settle(s.pending_turn.habits, self.field.prev_delta)
             s.pending_turn = None
         self.field.assoc_score = self.lexicon.score(tokens)
         self.field.assoc_band = assoc_band(self.field.assoc_score)
