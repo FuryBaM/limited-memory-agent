@@ -228,6 +228,7 @@ class SnapshotTests(unittest.TestCase):
         c.process(packet())
         c.save(self.path)
         data = json.loads(self.path.read_bytes())
+        data['version'] = 13  # Only the V13 format caps plastic at 200 from birth.
         row = data['field']['parameters'][0]
         def rows(zone, size):
             return [[digest(zone, i), row[1], dict(row[2], zone=zone)] for i in range(size)]

@@ -29,8 +29,13 @@ class Speaker:
     surprise: float = 0.
     turns: int = 0
     last_context: str | None = None
-    trace: Trace | None = None
+    pending_turn: Trace | None = None
     pending: tuple[str, tuple] | None = None
+
+    @property
+    def trace(self):
+        """Read-only alias for V13 diagnostics."""
+        return self.pending_turn
 
 
 def projection(name,value):

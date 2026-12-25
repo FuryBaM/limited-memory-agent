@@ -5,7 +5,8 @@ import json
 from types import MappingProxyType
 
 EFFORT = MappingProxyType(dict(engage=.16, pushback=.05, brush_off=.05, refuse=.10, silence=0.))
-LIMITS = MappingProxyType(dict(active=800, plastic=200))
+ACTIVE_LIMIT = 800
+TOTAL_LIMIT = 1000
 
 
 def digest(*values):
@@ -28,6 +29,14 @@ class Trace:
     risk: float
     surprise: float
 
+    @property
+    def signature(self):
+        return self.keys[0][0]
+
+    @property
+    def effort_cost(self):
+        return EFFORT[self.action]
+
 
 class PlasticField:
     def __init__(self, seed=0, frozen=False):
@@ -36,9 +45,9 @@ class PlasticField:
         self.seed = seed
         self.frozen = frozen
         self.plastic_frozen = False
-        self._zones = {zone: {} for zone in LIMITS}
+        self._zones = {'active': {}, 'plastic': {}}
         self.pruned = 0
-        self.last_action = self.last_zone = None
+        self.last_action = self.last_zone = self.prev_delta = None
 
     @property
     def active(self):
@@ -48,20 +57,29 @@ class PlasticField:
     def plastic(self):
         return MappingProxyType(self._zones['plastic'])
 
+    @property
+    def plastic_capacity(self):
+        return TOTAL_LIMIT - len(self._zones['active'])
+
     def diagnostics(self):
         return dict(active=len(self.active), plastic=len(self.plastic), pruned=self.pruned,
+                    plastic_capacity=self.plastic_capacity, prev_delta=self.prev_delta,
                     action=self.last_action, zone=self.last_zone)
 
     def tick(self):
-        self.last_action = self.last_zone = None
+        self.last_action = self.last_zone = self.prev_delta = None
         for table in self._zones.values():
             for p in table.values():
                 p.age += 1
                 p.heat *= .995
 
-    def _prune(self, table, challenger=None):
-        victim = min(table, key=lambda k: (table[k].heat, -table[k].age))
-        if challenger is not None and table[victim].heat >= challenger.heat:
+    @staticmethod
+    def _rank(param):
+        return param.heat, -param.age
+
+    def _prune(self, table, challenger):
+        victim = min(table, key=lambda k: self._rank(table[k]))
+        if table[victim].heat >= challenger.heat:
             return False
         del table[victim]
         self.pruned += 1
@@ -71,14 +89,19 @@ class PlasticField:
         table = self._zones['plastic']
         missing = [key for key in keys if self._get(key) is None]
         # Make room first so a new detail cannot immediately evict its own base.
-        while len(table) + len(missing) > LIMITS['plastic']:
-            self._prune(table)
+        while len(table) + len(missing) > self.plastic_capacity:
+            # Free the globally coldest slot. Keep a voted link if its partner is new.
+            zone, victim = min(
+                ((zone, k) for zone, params in self._zones.items() for k in params if k not in keys),
+                key=lambda item: self._rank(self._zones[item[0]][item[1]]))
+            del self._zones[zone][victim]
+            self.pruned += 1
         for key in missing:
             table[key] = Parameter(initial)
 
     def _promote(self, key, param):
         active = self._zones['active']
-        if len(active) == LIMITS['active'] and not self._prune(active, param):
+        if len(active) == ACTIVE_LIMIT and not self._prune(active, param):
             return
         del self._zones['plastic'][key]
         param.zone = 'active'
@@ -118,15 +141,21 @@ class PlasticField:
             self._grow(keys, initial)
         return Trace(keys, action, risk, surprise)
 
-    def settle(self, trace, risk, surprise, benefit=None):
-        """Exactly one credit assignment, explicit outcome or next observation."""
+    def settle(self, trace, risk, surprise, benefit=None, *, signature=None, safe=False):
+        """Credit the previous choice once, using an outcome or a dialogue transition."""
+        delta = trace.risk - risk
+        if benefit is not None:
+            delta += benefit - risk + .25*(trace.surprise - surprise)
+            rate = .55
+        else:
+            # Absence of change is weak evidence. A new supported, safe
+            # situation or a marked change in risk is more informative.
+            if safe and trace.risk < .15 and signature != trace.signature:
+                delta += .5
+            rate = .4 if abs(delta) >= .15 else .032
+        net = self.prev_delta = delta - trace.effort_cost
         if self.frozen:
             return
-        delta = trace.risk - risk + .25*(trace.surprise - surprise)
-        if benefit is not None:
-            delta += benefit - risk
-        net = delta - EFFORT[trace.action]
-        rate = .55 if benefit is not None else .032
         for key in trace.keys:
             p = self._get(key)
             if p is None or (self.plastic_frozen and p.zone == 'plastic'):

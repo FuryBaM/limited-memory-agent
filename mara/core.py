@@ -58,7 +58,7 @@ class SocialCore:
         with self._lock:
             s = self.memory.speakers[speaker_id]
             s.pending = None
-            s.trace = None
+            s.pending_turn = None
             if s.locked:
                 s.locked = False
                 s.cold = True
@@ -98,6 +98,13 @@ class SocialCore:
             m.check()
             return result
 
+    @staticmethod
+    def _signature(obs, nodes):
+        structure = {k: obs.features[k] for k in
+                     ('speech_act', 'actor', 'target', 'tone', 'contrast')
+                     if type(obs.features.get(k)) in (str, bool)}
+        return digest(obs.speaker_id, sorted(nodes), structure)
+
     def _turn(self,o,s,nodes):
         m,sid = self.memory,o.speaker_id
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
@@ -125,9 +132,11 @@ class SocialCore:
             s.surprise += .35*(max(ef,ea)-s.surprise)
             s.harm += .24*(h-s.harm)
             s.benefit += .24*(b-s.benefit)
-        if s.trace is not None:
-            self.field.settle(s.trace, h, s.surprise, None if query else b)
-            s.trace = None
+        signature = self._signature(o, nodes) if query else None
+        if s.pending_turn is not None:
+            self.field.settle(s.pending_turn, h, s.surprise, None if query else b,
+                              signature=signature, safe=bool(active) and h < .15 and b > .55)
+            s.pending_turn = None
         if s.locked:
             return impulse('QUARANTINE','none',s.trust,['session.locked'],['new_session'])
 
@@ -174,7 +183,7 @@ class SocialCore:
             causes = [f'{name}={v}' for (name,v),c in active
                       if any(cell and cell.n >= 6 and cell.harm > .70
                              for cell in (c, m.priors.get((name,v))))]
-            return self._choose(o, s, nodes, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
+            return self._choose(s, signature, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
         # Lack of benefit alone must not block a low-risk trial: a different
         # action can still work. Keep the V12 gates for trust and genuine danger.
         low_utility = gain*s.trust-2*risk<=.1
@@ -183,20 +192,16 @@ class SocialCore:
                            ['predictable_safe_contact','lower_predicted_harm'])
         if not active:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
-        return self._choose(o, s, nodes, 'engage', h, reasons)
+        return self._choose(s, signature, 'engage', h, reasons)
 
-    def _choose(self, obs, s, nodes, default, risk, reasons, changes=()):
-        if obs.benefit is not None:  # V10 passive observation, no action to train
+    def _choose(self, s, base, default, risk, reasons, changes=()):
+        if base is None:  # V10 passive observation, no action to train
             intent = 'reply' if default == 'engage' else default
             return impulse('ACT', intent, s.trust, reasons, changes)
-        structure = {k: obs.features[k] for k in
-                     ('speech_act', 'actor', 'target', 'tone', 'contrast')
-                     if type(obs.features.get(k)) in (str, bool)}
-        base = digest(obs.speaker_id, sorted(nodes), structure)
         detail = digest(base, int(s.trust*3), int(s.surprise*3), base == s.last_context)
         s.last_context = base
-        s.trace = self.field.choose((base, detail), default, risk, s.surprise)
-        action = s.trace.action
+        s.pending_turn = self.field.choose((base, detail), default, risk, s.surprise)
+        action = s.pending_turn.action
         if action == 'silence':
             return impulse('SILENCE', 'none', s.trust, reasons)
         intent = 'reply' if action == 'engage' else action

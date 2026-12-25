@@ -1,4 +1,4 @@
-"""V13 local chat and legacy V10 evaluation fixtures."""
+"""V14 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
@@ -68,11 +68,12 @@ def chat(state=None, adapter: InputAdapter | None = None):
             else:
                 v, text = respond(core, ObservationInput(sid, features=adapter.extract(cmd)))
             brain = core.field.diagnostics()
+            delta = '-' if brain['prev_delta'] is None else f'{brain["prev_delta"]:+.2f}'
             print(f'[стенд] {sid} trust={v.trust_level:.3f} mode={v.mode} intent={v.intent} '
                   f'allow_speech={v.allow_speech} used={core.memory.used} '
-                  f'active={brain["active"]}/800 plastic={brain["plastic"]}/200 '
+                  f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
                   f'action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
-                  f'pruned={brain["pruned"]}')
+                  f'prev_delta={delta} pruned={brain["pruned"]}')
             if text:
                 print(text)
     except (EOFError, KeyboardInterrupt):

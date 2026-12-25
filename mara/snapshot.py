@@ -10,10 +10,10 @@ from tempfile import NamedTemporaryFile
 from dual_v9 import Cell
 from .broca import VOCAB
 from .contracts import identity, unit
-from .field import EFFORT, LIMITS, Parameter
+from .field import ACTIVE_LIMIT, EFFORT, TOTAL_LIMIT, Parameter
 from .memory import Speaker, projection
 
-VERSION = 13
+VERSION = 14
 
 
 def encode(data):
@@ -29,7 +29,7 @@ def save(m, field, path):
     data = dict(version=VERSION, limit=m.limit, clock=m.clock, peak=m.peak,
                 seeds=[[*node, c.benefit, c.harm] for node, c in m.priors.items()],
                 speakers={sid: {f.name: getattr(s, f.name) for f in fields(Speaker)
-                                if f.name not in ('pending', 'trace')} for sid, s in m.speakers.items()},
+                                if f.name not in ('pending', 'pending_turn')} for sid, s in m.speakers.items()},
                 fast=layer(m.fast), archive=layer(m.archive))
     data['field'] = dict(seed=field.seed, frozen=field.frozen, plastic_frozen=field.plastic_frozen, parameters=[
         [context, action, asdict(param)]
@@ -79,7 +79,7 @@ def restore(cls, data):
     require(type(data) is dict)
     version = data['version']
     integer(version, 11, VERSION)
-    extra = {'field'} if version == VERSION else set()
+    extra = {'field'} if version >= 13 else set()
     require(set(data) == extra | {
         'version', 'limit', 'clock', 'peak', 'seeds', 'speakers', 'fast', 'archive', 'checksum'})
     integer(data['limit'], 1, 200)
@@ -106,8 +106,8 @@ def restore(cls, data):
     m.clock, m.peak = data['clock'], data['peak']
     for sid, state in data['speakers'].items():
         identity(sid)
-        excluded = {'pending', 'trace'}
-        if version < VERSION:
+        excluded = {'pending', 'pending_turn'}
+        if version < 13:
             excluded.add('last_context')
         require(type(state) is dict and set(state) == {f.name for f in fields(Speaker)} - excluded)
         s = Speaker(**state)
@@ -136,12 +136,12 @@ def restore(cls, data):
             table[sid, node(name, value)] = c
         require(len(table) == len(data[key]))
     m.check()
-    if version == VERSION:
-        restore_field(core.field, data['field'])
+    if version >= 13:
+        restore_field(core.field, data['field'], version)
     return core
 
 
-def restore_field(field, data):
+def restore_field(field, data, version):
     require(type(data) is dict and set(data) == {'seed', 'frozen', 'plastic_frozen', 'parameters'})
     integer(data['seed'])
     require(type(data['frozen']) is bool)
@@ -149,7 +149,7 @@ def restore_field(field, data):
     field.plastic_frozen = data['plastic_frozen']
     field.seed, field.frozen = data['seed'], data['frozen']
     rows = data['parameters']
-    require(type(rows) is list and len(rows) <= sum(LIMITS.values()))
+    require(type(rows) is list and len(rows) <= TOTAL_LIMIT)
     for row in rows:
         require(type(row) is list and len(row) == 3)
         context, action, state = row
@@ -159,7 +159,11 @@ def restore_field(field, data):
         integer(p.age)
         require(type(p.weight) in (int, float) and -4 <= p.weight <= 4)
         require(type(p.heat) in (int, float) and 0 <= p.heat <= 12)
-        require(p.zone in LIMITS and len(field._zones[p.zone]) < LIMITS[p.zone])
+        require(p.zone in field._zones)
+        if p.zone == 'active':
+            require(len(field.active) < ACTIVE_LIMIT)
+        elif version == 13:
+            require(len(field.plastic) < 200)
         key = context, action
         require(field._get(key) is None)
         field._zones[p.zone][key] = p
