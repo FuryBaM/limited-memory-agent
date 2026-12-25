@@ -101,13 +101,39 @@ def show_people(core):
 def show_language(language):
     print(f'BrocaFrames {len(language)}/{language.capacity}')
     print('Опоры:', ', '.join(f'{w} ({n})' for w,n in language.supports().most_common(12)) or '—')
-    print('action | frame | score | heat | uses')
+    print('action | frame | score | heat | uses | slot_obs | tightness')
     for action in ACTIONS:
         ranked = sorted(language.entries.values(),
                         key=lambda f: (f.action_scores[action], f.heat, f.corpus_freq), reverse=True)
         for f in ranked[:3]:
+            n_slots = f.pattern.count('[X]')
+            if n_slots:
+                obs_pair, tight_pair = language.slot_stats(f.frame_id)
+                obs_s = ','.join(str(obs_pair[s]) for s in range(n_slots))
+                tight_s = ','.join(f'{tight_pair[s]:.3f}' for s in range(n_slots))
+            else:
+                obs_s, tight_s = '-', '-'
             print(f"{action} | {' '.join(f.pattern)}{f.punct} | {f.action_scores[action]:+.3f} "
-                  f"| {f.heat:.2f} | {f.uses}")
+                  f"| {f.heat:.2f} | {f.uses} | {obs_s} | {tight_s}")
+
+
+def show_language_probe(language, word):
+    rows = language.probe(word)
+    if not rows:
+        print(f'[стенд] Нет рамок со слотом [X] для пробы «{word}»')
+        return
+    print(f'Проба «{word}» ({len(rows)} рамок со слотом [X]):')
+    def dump_rows(title, items):
+        print(title)
+        print('frame | fit | floor | pass | obs | tightness')
+        for f, fit, fl, passed, obs, tight in items:
+            print(f"{' '.join(f.pattern)}{f.punct} | {fit:+.3f} | {fl:+.3f} | "
+                  f"{'OK' if passed else 'NO'} | {obs} | {tight:.3f}")
+    dump_rows('Топ-5 наиболее совместимых:', rows[:5])
+    if len(rows) > 5:
+        dump_rows('Топ-5 наименее совместимых:', list(reversed(rows[-5:])))
+    else:
+        dump_rows('Наименее совместимые:', list(reversed(rows)))
 
 
 def read_session(state, paths, core=None):
@@ -171,8 +197,14 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
             if cmd.split()[0] == '/синапсы':
                 show_synapses(core.synaptic,cmd.lower().split()[1:])
                 continue
-            if cmd == '/язык':
-                show_language(core.broca_frames)
+            if cmd.split()[0] == '/язык':
+                parts = cmd.split()
+                if len(parts) == 1:
+                    show_language(core.broca_frames)
+                elif len(parts) == 3 and parts[1] == 'проба':
+                    show_language_probe(core.broca_frames, parts[2].casefold())
+                else:
+                    print('[стенд] /язык [проба <слово>]')
                 continue
             if cmd == '/люди':
                 show_people(core)

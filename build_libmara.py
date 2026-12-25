@@ -13,7 +13,7 @@ def build():
     mac = sys.platform == "darwin"
     cxx = os.environ.get("CXX", "cl" if win else "c++")
     out = root / "mara" / ("libmara.dll" if win else "libmara.dylib" if mac else "libmara.so")
-    sources = [root / "native" / name for name in ("tensor.cpp", "safetensors.cpp", "synaptic.cpp")]
+    sources = [root / "native" / name for name in ("tensor.cpp", "safetensors.cpp", "synaptic.cpp", "broca.cpp")]
     with tempfile.TemporaryDirectory(dir=out.parent) as work:
         target = Path(work) / out.name
         if Path(cxx).stem.lower() in ("cl", "clang-cl"):

@@ -129,3 +129,4 @@ class FrameChoice:
     frame_id: str
     pattern: tuple[str, ...]
     punct: str
+    tokens: tuple[str, ...] = ()

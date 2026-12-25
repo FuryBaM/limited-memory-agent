@@ -43,6 +43,7 @@ class Trace:
     tokens: tuple[str, ...] = ()
     habits: tuple[str, ...] = ()
     frame_id: str | None = None
+    frame_tokens: tuple[str, ...] = ()
     baseline: Baseline | None = None
     trial: Trial | None = None
 

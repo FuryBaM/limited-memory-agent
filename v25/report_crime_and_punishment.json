@@ -1,0 +1,1796 @@
+{
+  "backend": "cpp",
+  "state": "v19\\learned-42.json",
+  "caps": [
+    512,
+    2048
+  ],
+  "slices": [
+    0.1,
+    0.5,
+    1.0
+  ],
+  "total_sentences": 17780,
+  "rare_words": [
+    "adieu",
+    "augen",
+    "autre",
+    "bonne",
+    "chiens",
+    "comme",
+    "confessions",
+    "contents",
+    "crevez",
+    "danke",
+    "diamanten",
+    "distinguons",
+    "droite",
+    "franгais",
+    "funèbre",
+    "humanum",
+    "lettres",
+    "mauvais",
+    "minimum",
+    "monter",
+    "mädchen",
+    "ménage",
+    "nature",
+    "nicher",
+    "notre",
+    "oraison",
+    "perlen",
+    "plaire",
+    "plaisir",
+    "quand",
+    "reviendra",
+    "rigueur",
+    "schönsten",
+    "théorie",
+    "toutes",
+    "umsonst",
+    "vertu",
+    "vérité",
+    "éternelle",
+    "авенантненькая",
+    "авраама",
+    "австрийский",
+    "автор",
+    "авторитет",
+    "авторитета",
+    "авторов",
+    "агонии",
+    "адамант",
+    "адвокат",
+    "адвокатом"
+  ],
+  "interpretation": "Tier 2 >= 80% on max slice/cap with drop on Tier 3: character form_vec reached its natural ceiling; next step can move to non-text sensors or distributive context vectors.",
+  "runs": [
+    {
+      "cap": 512,
+      "slice": 0.1,
+      "sentences": 1778,
+      "sha256_before": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "sha256_after": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "isolation_ok": true,
+      "saturation": {
+        "active_frames": 245,
+        "slotted_frames": 245,
+        "median_slot_obs": 2.0,
+        "median_slot_tightness": 1.0,
+        "pruned": 0,
+        "processed": 1159,
+        "accepted": 285
+      },
+      "tiers": {
+        "tier1": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "сверим [X]",
+              "good": "логи",
+              "bad": "разъехались",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужно [X]",
+              "good": "проверить",
+              "bad": "проверка",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "можно [X]",
+              "good": "сделать",
+              "bad": "действие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "надо [X]",
+              "good": "сказать",
+              "bad": "слово",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хочу [X]",
+              "good": "понять",
+              "bad": "понятие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "могу [X]",
+              "good": "помочь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хватит [X]",
+              "good": "спорить",
+              "bad": "скрипт",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "где [X]",
+              "good": "отчёт",
+              "bad": "проверить",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "в [X]",
+              "good": "комнате",
+              "bad": "сказал",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "на [X]",
+              "good": "столе",
+              "bad": "думать",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier2": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "проверка",
+              "bad": "проверок",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "базы",
+              "bad": "база",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужен [X]",
+              "good": "отчёт",
+              "bad": "отчёта",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "для [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "после [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "из [X]",
+              "good": "дома",
+              "bad": "дому",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "до [X]",
+              "good": "утра",
+              "bad": "утром",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "под [X]",
+              "good": "столом",
+              "bad": "стола",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "перед [X]",
+              "good": "домом",
+              "bad": "дома",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "через [X]",
+              "good": "дорогу",
+              "bad": "дорогой",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier3": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "помощь",
+              "bad": "потерь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "связь",
+              "bad": "дней",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "цель",
+              "bad": "людей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "власть",
+              "bad": "вещей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "часть",
+              "bad": "мыслей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "жизнь",
+              "bad": "дверей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "потерь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "вещей",
+              "bad": "связь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "людей",
+              "bad": "цель",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "мыслей",
+              "bad": "жизнь",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        }
+      },
+      "core_match": 20,
+      "turns": 20,
+      "replies": [
+        "Так и ноль.",
+        "Я так и знал!",
+        "",
+        "",
+        "Стыкуется ну!",
+        "И она пишет…",
+        "Ведь вот тысяча!",
+        "И она сверяем…",
+        "",
+        "Из чё-нибудь.",
+        "",
+        "И поболтаем…",
+        "",
+        "И она запрещает…",
+        "",
+        "Бля ну!",
+        "",
+        "",
+        "Уж вы сейчас…",
+        ""
+      ],
+      "detached_particles": [],
+      "rare_word_leaks": []
+    },
+    {
+      "cap": 512,
+      "slice": 0.5,
+      "sentences": 8890,
+      "sha256_before": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "sha256_after": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "isolation_ok": true,
+      "saturation": {
+        "active_frames": 512,
+        "slotted_frames": 512,
+        "median_slot_obs": 5.0,
+        "median_slot_tightness": 0.0967232808470726,
+        "pruned": 823,
+        "processed": 6473,
+        "accepted": 1758
+      },
+      "tiers": {
+        "tier1": {
+          "total": 10,
+          "covered": 1,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": -0.08262310922145844,
+          "pairs": [
+            {
+              "pattern": "сверим [X]",
+              "good": "логи",
+              "bad": "разъехались",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужно [X]",
+              "good": "проверить",
+              "bad": "проверка",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "можно [X]",
+              "good": "сделать",
+              "bad": "действие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "надо [X]",
+              "good": "сказать",
+              "bad": "слово",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "хочу [X]",
+              "good": "понять",
+              "bad": "понятие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "могу [X]",
+              "good": "помочь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хватит [X]",
+              "good": "спорить",
+              "bad": "скрипт",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "где [X]",
+              "good": "отчёт",
+              "bad": "проверить",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "в [X]",
+              "good": "комнате",
+              "bad": "сказал",
+              "obs": 4,
+              "covered": true,
+              "fit_good": 0.159454,
+              "fit_bad": 0.242077,
+              "pass_good": true,
+              "pass_bad": true,
+              "rank_ok": false,
+              "gate_ok": false,
+              "delta_fit": -0.082623
+            },
+            {
+              "pattern": "на [X]",
+              "good": "столе",
+              "bad": "думать",
+              "obs": 2,
+              "covered": false
+            }
+          ]
+        },
+        "tier2": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "проверка",
+              "bad": "проверок",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "базы",
+              "bad": "база",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужен [X]",
+              "good": "отчёт",
+              "bad": "отчёта",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "для [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "после [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "из [X]",
+              "good": "дома",
+              "bad": "дому",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "до [X]",
+              "good": "утра",
+              "bad": "утром",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "под [X]",
+              "good": "столом",
+              "bad": "стола",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "перед [X]",
+              "good": "домом",
+              "bad": "дома",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "через [X]",
+              "good": "дорогу",
+              "bad": "дорогой",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier3": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "помощь",
+              "bad": "потерь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "связь",
+              "bad": "дней",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "цель",
+              "bad": "людей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "власть",
+              "bad": "вещей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "часть",
+              "bad": "мыслей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "жизнь",
+              "bad": "дверей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "потерь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "вещей",
+              "bad": "связь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "людей",
+              "bad": "цель",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "мыслей",
+              "bad": "жизнь",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        }
+      },
+      "core_match": 20,
+      "turns": 20,
+      "replies": [
+        "Как ты делаешь?",
+        "И я тоже не знал!",
+        "",
+        "",
+        "На себя стыкуется.",
+        "Ты чего пишет?",
+        "Ты не тысяча так опять…",
+        "На две!",
+        "",
+        "Вы умная.",
+        "",
+        "Опять своя!",
+        "",
+        "Ты чего одном?",
+        "",
+        "Понятно ли?",
+        "",
+        "",
+        "Как ответить?",
+        ""
+      ],
+      "detached_particles": [],
+      "rare_word_leaks": []
+    },
+    {
+      "cap": 512,
+      "slice": 1.0,
+      "sentences": 17780,
+      "sha256_before": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "sha256_after": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "isolation_ok": true,
+      "saturation": {
+        "active_frames": 512,
+        "slotted_frames": 512,
+        "median_slot_obs": 10.0,
+        "median_slot_tightness": 0.15160632878541946,
+        "pruned": 2033,
+        "processed": 12953,
+        "accepted": 3555
+      },
+      "tiers": {
+        "tier1": {
+          "total": 10,
+          "covered": 1,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": -0.04576651751995087,
+          "pairs": [
+            {
+              "pattern": "сверим [X]",
+              "good": "логи",
+              "bad": "разъехались",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужно [X]",
+              "good": "проверить",
+              "bad": "проверка",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "можно [X]",
+              "good": "сделать",
+              "bad": "действие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "надо [X]",
+              "good": "сказать",
+              "bad": "слово",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хочу [X]",
+              "good": "понять",
+              "bad": "понятие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "могу [X]",
+              "good": "помочь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хватит [X]",
+              "good": "спорить",
+              "bad": "скрипт",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "где [X]",
+              "good": "отчёт",
+              "bad": "проверить",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "в [X]",
+              "good": "комнате",
+              "bad": "сказал",
+              "obs": 10,
+              "covered": true,
+              "fit_good": 0.157194,
+              "fit_bad": 0.20296,
+              "pass_good": true,
+              "pass_bad": true,
+              "rank_ok": false,
+              "gate_ok": false,
+              "delta_fit": -0.045767
+            },
+            {
+              "pattern": "на [X]",
+              "good": "столе",
+              "bad": "думать",
+              "obs": 2,
+              "covered": false
+            }
+          ]
+        },
+        "tier2": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "проверка",
+              "bad": "проверок",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "базы",
+              "bad": "база",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужен [X]",
+              "good": "отчёт",
+              "bad": "отчёта",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "для [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "после [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "из [X]",
+              "good": "дома",
+              "bad": "дому",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "до [X]",
+              "good": "утра",
+              "bad": "утром",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "под [X]",
+              "good": "столом",
+              "bad": "стола",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "перед [X]",
+              "good": "домом",
+              "bad": "дома",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "через [X]",
+              "good": "дорогу",
+              "bad": "дорогой",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier3": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "помощь",
+              "bad": "потерь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "связь",
+              "bad": "дней",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "цель",
+              "bad": "людей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "власть",
+              "bad": "вещей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "часть",
+              "bad": "мыслей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "жизнь",
+              "bad": "дверей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "потерь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "вещей",
+              "bad": "связь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "людей",
+              "bad": "цель",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "мыслей",
+              "bad": "жизнь",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        }
+      },
+      "core_match": 20,
+      "turns": 20,
+      "replies": [
+        "Ты не делаешь.",
+        "Не знал я.",
+        "",
+        "",
+        "Он еще стыкуется.",
+        "Нет я только так…",
+        "Пятьсот я только так…",
+        "На две!",
+        "",
+        "Вы умная!",
+        "",
+        "Не поболтаем меня!",
+        "",
+        "Входе она.",
+        "",
+        "Как бля…",
+        "",
+        "",
+        "Опять ответить?",
+        ""
+      ],
+      "detached_particles": [],
+      "rare_word_leaks": []
+    },
+    {
+      "cap": 2048,
+      "slice": 0.1,
+      "sentences": 1778,
+      "sha256_before": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "sha256_after": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "isolation_ok": true,
+      "saturation": {
+        "active_frames": 245,
+        "slotted_frames": 245,
+        "median_slot_obs": 2.0,
+        "median_slot_tightness": 1.0,
+        "pruned": 0,
+        "processed": 1159,
+        "accepted": 285
+      },
+      "tiers": {
+        "tier1": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "сверим [X]",
+              "good": "логи",
+              "bad": "разъехались",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужно [X]",
+              "good": "проверить",
+              "bad": "проверка",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "можно [X]",
+              "good": "сделать",
+              "bad": "действие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "надо [X]",
+              "good": "сказать",
+              "bad": "слово",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хочу [X]",
+              "good": "понять",
+              "bad": "понятие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "могу [X]",
+              "good": "помочь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хватит [X]",
+              "good": "спорить",
+              "bad": "скрипт",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "где [X]",
+              "good": "отчёт",
+              "bad": "проверить",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "в [X]",
+              "good": "комнате",
+              "bad": "сказал",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "на [X]",
+              "good": "столе",
+              "bad": "думать",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier2": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "проверка",
+              "bad": "проверок",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "базы",
+              "bad": "база",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужен [X]",
+              "good": "отчёт",
+              "bad": "отчёта",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "для [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "после [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "из [X]",
+              "good": "дома",
+              "bad": "дому",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "до [X]",
+              "good": "утра",
+              "bad": "утром",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "под [X]",
+              "good": "столом",
+              "bad": "стола",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "перед [X]",
+              "good": "домом",
+              "bad": "дома",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "через [X]",
+              "good": "дорогу",
+              "bad": "дорогой",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier3": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "помощь",
+              "bad": "потерь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "связь",
+              "bad": "дней",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "цель",
+              "bad": "людей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "власть",
+              "bad": "вещей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "часть",
+              "bad": "мыслей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "жизнь",
+              "bad": "дверей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "потерь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "вещей",
+              "bad": "связь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "людей",
+              "bad": "цель",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "мыслей",
+              "bad": "жизнь",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        }
+      },
+      "core_match": 20,
+      "turns": 20,
+      "replies": [
+        "Так и ноль.",
+        "Я так и знал!",
+        "",
+        "",
+        "Стыкуется ну!",
+        "И она пишет…",
+        "Ведь вот тысяча!",
+        "И она сверяем…",
+        "",
+        "Из чё-нибудь.",
+        "",
+        "И поболтаем…",
+        "",
+        "И она запрещает…",
+        "",
+        "Бля ну!",
+        "",
+        "",
+        "Уж вы сейчас…",
+        ""
+      ],
+      "detached_particles": [],
+      "rare_word_leaks": []
+    },
+    {
+      "cap": 2048,
+      "slice": 0.5,
+      "sentences": 8890,
+      "sha256_before": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "sha256_after": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "isolation_ok": true,
+      "saturation": {
+        "active_frames": 1277,
+        "slotted_frames": 1277,
+        "median_slot_obs": 5.0,
+        "median_slot_tightness": 0.1484161987900734,
+        "pruned": 0,
+        "processed": 6473,
+        "accepted": 1758
+      },
+      "tiers": {
+        "tier1": {
+          "total": 10,
+          "covered": 1,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": -0.08262310922145844,
+          "pairs": [
+            {
+              "pattern": "сверим [X]",
+              "good": "логи",
+              "bad": "разъехались",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужно [X]",
+              "good": "проверить",
+              "bad": "проверка",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "можно [X]",
+              "good": "сделать",
+              "bad": "действие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "надо [X]",
+              "good": "сказать",
+              "bad": "слово",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "хочу [X]",
+              "good": "понять",
+              "bad": "понятие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "могу [X]",
+              "good": "помочь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хватит [X]",
+              "good": "спорить",
+              "bad": "скрипт",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "где [X]",
+              "good": "отчёт",
+              "bad": "проверить",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "в [X]",
+              "good": "комнате",
+              "bad": "сказал",
+              "obs": 4,
+              "covered": true,
+              "fit_good": 0.159454,
+              "fit_bad": 0.242077,
+              "pass_good": true,
+              "pass_bad": true,
+              "rank_ok": false,
+              "gate_ok": false,
+              "delta_fit": -0.082623
+            },
+            {
+              "pattern": "на [X]",
+              "good": "столе",
+              "bad": "думать",
+              "obs": 2,
+              "covered": false
+            }
+          ]
+        },
+        "tier2": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "проверка",
+              "bad": "проверок",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "базы",
+              "bad": "база",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужен [X]",
+              "good": "отчёт",
+              "bad": "отчёта",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "для [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "после [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "из [X]",
+              "good": "дома",
+              "bad": "дому",
+              "obs": 2,
+              "covered": false
+            },
+            {
+              "pattern": "до [X]",
+              "good": "утра",
+              "bad": "утром",
+              "obs": 1,
+              "covered": false
+            },
+            {
+              "pattern": "под [X]",
+              "good": "столом",
+              "bad": "стола",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "перед [X]",
+              "good": "домом",
+              "bad": "дома",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "через [X]",
+              "good": "дорогу",
+              "bad": "дорогой",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier3": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "помощь",
+              "bad": "потерь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "связь",
+              "bad": "дней",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "цель",
+              "bad": "людей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "власть",
+              "bad": "вещей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "часть",
+              "bad": "мыслей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "жизнь",
+              "bad": "дверей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "потерь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "вещей",
+              "bad": "связь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "людей",
+              "bad": "цель",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "мыслей",
+              "bad": "жизнь",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        }
+      },
+      "core_match": 20,
+      "turns": 20,
+      "replies": [
+        "А ты что теперь делаешь?",
+        "И я тоже не знал!",
+        "",
+        "",
+        "К логе разъехались…",
+        "Смотри это что?",
+        "Уж и пятьсот…",
+        "Вся теперь!",
+        "",
+        "Придумай меня.",
+        "",
+        "Ну уж как вы своя поболтаем.",
+        "",
+        "Меня запрещает.",
+        "",
+        "Приоритеты есть?",
+        "",
+        "",
+        "Сейчас был.",
+        ""
+      ],
+      "detached_particles": [],
+      "rare_word_leaks": []
+    },
+    {
+      "cap": 2048,
+      "slice": 1.0,
+      "sentences": 17780,
+      "sha256_before": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "sha256_after": "ff003dfbe03b949c52da29d5a512e471ebc77cc9ecf40010704feaaaeae69c38",
+      "isolation_ok": true,
+      "saturation": {
+        "active_frames": 2048,
+        "slotted_frames": 2048,
+        "median_slot_obs": 10.0,
+        "median_slot_tightness": 0.1602526679635048,
+        "pruned": 279,
+        "processed": 12953,
+        "accepted": 3555
+      },
+      "tiers": {
+        "tier1": {
+          "total": 10,
+          "covered": 1,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": -0.04576651751995087,
+          "pairs": [
+            {
+              "pattern": "сверим [X]",
+              "good": "логи",
+              "bad": "разъехались",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужно [X]",
+              "good": "проверить",
+              "bad": "проверка",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "можно [X]",
+              "good": "сделать",
+              "bad": "действие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "надо [X]",
+              "good": "сказать",
+              "bad": "слово",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хочу [X]",
+              "good": "понять",
+              "bad": "понятие",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "могу [X]",
+              "good": "помочь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "хватит [X]",
+              "good": "спорить",
+              "bad": "скрипт",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "где [X]",
+              "good": "отчёт",
+              "bad": "проверить",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "в [X]",
+              "good": "комнате",
+              "bad": "сказал",
+              "obs": 10,
+              "covered": true,
+              "fit_good": 0.157194,
+              "fit_bad": 0.20296,
+              "pass_good": true,
+              "pass_bad": true,
+              "rank_ok": false,
+              "gate_ok": false,
+              "delta_fit": -0.045767
+            },
+            {
+              "pattern": "на [X]",
+              "good": "столе",
+              "bad": "думать",
+              "obs": 2,
+              "covered": false
+            }
+          ]
+        },
+        "tier2": {
+          "total": 10,
+          "covered": 1,
+          "rank_acc": 1.0,
+          "gate_acc": 1.0,
+          "delta_fit": 0.4519704840204213,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "проверка",
+              "bad": "проверок",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "базы",
+              "bad": "база",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужен [X]",
+              "good": "отчёт",
+              "bad": "отчёта",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "для [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "после [X]",
+              "good": "работы",
+              "bad": "работа",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "из [X]",
+              "good": "дома",
+              "bad": "дому",
+              "obs": 4,
+              "covered": true,
+              "fit_good": 0.451643,
+              "fit_bad": -0.000327,
+              "pass_good": true,
+              "pass_bad": false,
+              "rank_ok": true,
+              "gate_ok": true,
+              "delta_fit": 0.45197
+            },
+            {
+              "pattern": "до [X]",
+              "good": "утра",
+              "bad": "утром",
+              "obs": 2,
+              "covered": false
+            },
+            {
+              "pattern": "под [X]",
+              "good": "столом",
+              "bad": "стола",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "перед [X]",
+              "good": "домом",
+              "bad": "дома",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "через [X]",
+              "good": "дорогу",
+              "bad": "дорогой",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        },
+        "tier3": {
+          "total": 10,
+          "covered": 0,
+          "rank_acc": 0.0,
+          "gate_acc": 0.0,
+          "delta_fit": 0.0,
+          "pairs": [
+            {
+              "pattern": "нужна [X]",
+              "good": "помощь",
+              "bad": "потерь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "связь",
+              "bad": "дней",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "цель",
+              "bad": "людей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "власть",
+              "bad": "вещей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "часть",
+              "bad": "мыслей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "нужна [X]",
+              "good": "жизнь",
+              "bad": "дверей",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "потерь",
+              "bad": "помощь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "вещей",
+              "bad": "связь",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "людей",
+              "bad": "цель",
+              "obs": 0,
+              "covered": false
+            },
+            {
+              "pattern": "без [X]",
+              "good": "мыслей",
+              "bad": "жизнь",
+              "obs": 0,
+              "covered": false
+            }
+          ]
+        }
+      },
+      "core_match": 20,
+      "turns": 20,
+      "replies": [
+        "Ты не делаешь еще?",
+        "Он и сам не знал.",
+        "",
+        "",
+        "Стыкуется так!",
+        "Смотри это что?",
+        "Вот бы опять…",
+        "Вся теперь!",
+        "",
+        "Из чё-нибудь.",
+        "",
+        "Его поболтаем.",
+        "",
+        "Меня запрещает.",
+        "",
+        "Бля так!",
+        "",
+        "",
+        "Так вот ты тяни!",
+        ""
+      ],
+      "detached_particles": [],
+      "rare_word_leaks": []
+    }
+  ]
+}

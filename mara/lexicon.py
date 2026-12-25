@@ -7,14 +7,20 @@ from types import MappingProxyType
 CAPACITY = 500
 MAX_TOKENS = 32
 WORD = re.compile(r'[^\W_]{3,64}')
+TOKEN = re.compile(r'[^\W_]+(?:-[^\W_]+)*')
+ALPHA_WORD = re.compile(r'[^\W\d_]+(?:-[^\W\d_]+)*')
 BANDS = ('negative', 'neutral', 'positive')
+
+
+def is_word(token, max_len=32):
+    return type(token) is str and 1 <= len(token) <= max_len and bool(ALPHA_WORD.fullmatch(token))
 
 
 def tokenize(text):
     seen = {}
-    for match in re.finditer(r'[^\W_]+', text.lower()):
+    for match in TOKEN.finditer(text.lower()):
         token = match.group()
-        if WORD.fullmatch(token):
+        if 3 <= len(token) <= 64:
             seen[token] = None
             if len(seen) == MAX_TOKENS:
                 break
@@ -22,7 +28,7 @@ def tokenize(text):
 
 
 def valid_token(token):
-    return type(token) is str and WORD.fullmatch(token) and token == token.lower()
+    return type(token) is str and 3 <= len(token) <= 64 and bool(TOKEN.fullmatch(token)) and token == token.lower()
 
 
 def read_tokens(features):
@@ -135,7 +141,7 @@ def assoc_band(score):
 
 
 def salient(entries, tokens, action, band):
-    words = [t for t in tokens if t.isalpha() and len(t) <= 32]
+    words = [t for t in tokens if is_word(t)]
     if action != 'engage' and band != 'negative':
         return None
     sign = 1 if action == 'engage' else -1

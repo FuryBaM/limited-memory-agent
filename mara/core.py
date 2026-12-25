@@ -1,6 +1,6 @@
 """Local social policy. No simulator, text matching or language model."""
 from dataclasses import replace
-from .lexicon import AssociativeLexicon, assoc_band, read_tokens, salient
+from .lexicon import AssociativeLexicon, assoc_band, is_word, read_tokens, salient
 from .habits import SpeechHabits
 from secrets import token_hex
 
@@ -37,9 +37,9 @@ class SocialCore:
         self._last_dialogue = None
         self.speaker_tactics = SpeakerTactics()
         self.idle = idle.IdleState()
-        self.broca_frames = BrocaFrames()
-        self.broca_frames.frozen = frozen
         self.backend = Backend(backend)
+        self.broca_frames = BrocaFrames(backend=self.backend, d_slot=scale.d_core, seed=seed)
+        self.broca_frames.frozen = frozen
         self.synaptic = SynapticTokenLayer(backend=self.backend,seed=seed)
         self.scale = BrainScale()
         for table in (self.memory.fast, self.field._zones['active'], self.lexicon._entries,
@@ -51,8 +51,8 @@ class SocialCore:
     def ingest_text(self, text):
         return self.broca_frames.ingest_text(text)
 
-    def _voice(self, plan):
-        frame = self.broca_frames.select(plan)
+    def _voice(self, plan, extra_tokens=()):
+        frame = self.broca_frames.select(plan, synaptic=self.synaptic, extra_tokens=extra_tokens)
         opener = frame.pattern[0] if frame and frame.pattern[0] != SLOT else 'dry'
         return replace(plan, frame=frame, opener=opener)
 
@@ -174,22 +174,23 @@ class SocialCore:
                            if (p := self.field.active.get(key))), default=0.)
             opener, rhythm = self.habits.choose(action, surprise, variant, support, self.broca_frames.openers())
         words = tuple(t for t in (trace.tokens if trace else ())
-                      if t.isalpha() and len(t) <= 32 and t != token)
+                      if is_word(t) and t != token)
         plan = SpeechPlan(action, energy, surprise, conflict, self.field.assoc_band,
                           token, self.habits.weights(), speaker.recent_replies,
                           opener, rhythm, reason, variant, tuple(sorted(words, key=len, reverse=True)[:2]))
-        return self._voice(plan)
+        return self._voice(plan, extra_tokens=words)
 
     def record_speech(self, sid, plan, text):
         speaker = self.memory.speakers[sid]
         speaker.recent_replies = (*speaker.recent_replies[-4:], text)
         if speaker.pending_turn:
             fid = self.broca_frames.spoken(plan.frame, plan.action)
+            ftoks = plan.frame.tokens if (fid and plan.frame) else ()
             keys = ()
             if plan.energy_band != 'low':
                 rhythm = 'question' if text.endswith('?') else 'pause' if text.endswith('…') else 'short'
                 keys = plan.opener, f'{plan.action}/{plan.surprise_band}/{rhythm}'
-            speaker.pending_turn = replace(speaker.pending_turn, habits=keys, frame_id=fid)
+            speaker.pending_turn = replace(speaker.pending_turn, habits=keys, frame_id=fid, frame_tokens=ftoks)
 
     def process_with_token(self,packet):
         """Return receipt separately so the speech contract never carries credentials."""
@@ -309,7 +310,7 @@ class SocialCore:
         trace = speaker.pending_turn
         if not speaker.channel_only:
             self.speaker_tactics.settle(sid, trace.action, self.field.prev_delta)
-        self.broca_frames.settle(trace.frame_id, trace.action, self.field.prev_delta)
+        self.broca_frames.settle(trace.frame_id, trace.action, self.field.prev_delta, trace.frame_tokens)
         delta = self.field.prev_delta
         context = [1., self.energy, self.self_regulation.streak/8,
                    (delta>0)-(delta<0), float(trace.action=='engage'),

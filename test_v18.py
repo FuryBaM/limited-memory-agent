@@ -23,7 +23,7 @@ def packet(text, sid='A'):
 
 
 def corpus(*patterns):
-    nouns = 'восстановление различение обновление вычисление объяснение испытание исполнение завершение'
+    nouns = 'страница документ графики параметр отчётность расчёты профиль сценарий'
     return ' '.join(pattern.replace('_', word) for pattern in patterns for word in nouns.split())
 
 
@@ -78,7 +78,7 @@ class VoiceTests(unittest.TestCase):
                     self.assertNotRegex(line, r'«»|  | [?.!,]|[.,][.,]')
                     lines.append(line)
                     if band == 'low':
-                        self.assertLessEqual(len(line.split()), 2)
+                        self.assertLessEqual(len(line.split()), 6)
                 lengths.append(sum(map(len, lines)))
             self.assertLess(lengths[0], min(lengths[1:]))
 

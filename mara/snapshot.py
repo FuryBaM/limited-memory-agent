@@ -16,7 +16,7 @@ from .memory import Speaker, projection
 
 from . import legacy, regulation, tactics, idle
 from .signals import valid_context, VALUES
-from .lexicon import Association, BANDS, valid_token
+from .lexicon import Association, BANDS, is_word, valid_token
 from .habits import LIMIT, Habit, valid_key
 
 VERSION = 18
@@ -75,7 +75,7 @@ def pack(core, *, tensor_manifest=False):
                 data['speakers'][sid]['contact'] = speaker.contact
     data['speaker_tactics'] = [[sid, action, asdict(s)] for (sid, action), s in personal.slots.items()]
     data['idle'] = asdict(silence)
-    data['broca_frames'] = language.dump()
+    data['broca_frames'] = language.dump(include_profiles=not tensor_manifest)
     for sid, s in m.speakers.items():
         data['speakers'][sid].update({k: getattr(s, k) for k in CONTACT_FIELDS})
     data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
@@ -203,7 +203,7 @@ def restore(cls, data, backend='auto', *, tensors=None):
             # V16–20 simulator used the reserved ch_N namespace.
             s.channel_only = legacy.is_world_id(sid) or bool(re.fullmatch(r'ch_[0-9]+', sid) and not s.streak)
         require(type(s.channel_only) is bool)
-        require(s.echo is None or (valid_token(s.echo) and s.echo.isalpha() and len(s.echo) <= 32))
+        require(s.echo is None or (valid_token(s.echo) and is_word(s.echo)))
         unit(s.last_risk)
         if s.last_signal is not None:
             require(type(s.last_signal) is list and len(s.last_signal) == 4 and
@@ -262,8 +262,10 @@ def restore(cls, data, backend='auto', *, tensors=None):
             core.habits._entries[key] = habit
     if 'self_regulation' in data:
         restore_regulation(core.self_regulation, data['self_regulation'], m.clock)
+    core.broca_frames.seed = core.field.seed
     if 'broca_frames' in data:
-        core.broca_frames.restore(data['broca_frames'])
+        bf_data = data['broca_frames']
+        core.broca_frames.restore(bf_data, tensors=tensors if (type(bf_data) is dict and bf_data.get('version') == 25) else None)
         fid = core.idle.frame_id
         if fid is not None:
             require(core.idle.waiting is not None and type(fid) is str and

@@ -77,6 +77,19 @@ MARA int mara_synaptic_update(MaraSynapticLayer *, const int32_t *, int64_t coun
 MARA int mara_synaptic_decay(MaraSynapticLayer *, float gamma_heat, float gamma_plastic);
 MARA int mara_synaptic_alloc(MaraSynapticLayer *, const MaraTensor *core_vec,
                              float init_heat, int32_t *out_slot_id);
+/* V25 Broca slot profiles. */
+MARA int mara_token_project_form(const char *utf8, int64_t byte_len,
+                                 uint64_t seed, MaraTensor *out_vec);
+MARA int mara_broca_slot_update(MaraTensor *protos, MaraTensor *obs,
+                                MaraTensor *tightness, int64_t frame_id,
+                                int64_t slot_idx, const MaraTensor *tok_vec,
+                                int64_t d_slot, float alpha);
+MARA int mara_broca_slot_score(const MaraTensor *protos, const MaraTensor *obs,
+                               const MaraTensor *tightness,
+                               const int32_t *frame_ids, int64_t n_frames,
+                               const MaraTensor *tok_vecs, int64_t n_toks,
+                               int64_t d_slot, MaraTensor *out_fit,
+                               MaraTensor *out_pass);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,

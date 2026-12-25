@@ -71,6 +71,9 @@ def library():
         synaptic_forward=[layer,ids,L,t],
         synaptic_update=[layer,ids,L,t,F,F,F],
         synaptic_decay=[layer,F,F],
+        token_project_form=[S, L, C.c_uint64, t],
+        broca_slot_update=[t, t, t, L, L, t, L, F],
+        broca_slot_score=[t, t, t, ids, L, t, L, L, t, t],
         tensor_create=[t, I, I, p],
         tensor_free=[t],
         clamp=[t, F, F, t],
@@ -163,6 +166,78 @@ def endian(data):
     if sys.byteorder == "little":
         return data
     return b"".join(data[i : i + 4][::-1] for i in range(0, len(data), 4))
+
+
+_MASK64 = 0xFFFFFFFFFFFFFFFF
+
+
+def _mix64(x):
+    x = (x + 0x9E3779B97F4A7C15) & _MASK64
+    x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & _MASK64
+    x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & _MASK64
+    return (x ^ (x >> 31)) & _MASK64
+
+
+def _fnv1a64(parts, seed):
+    h = (0xCBF29CE484222325 ^ (seed & _MASK64)) & _MASK64
+    for data in parts:
+        for b in data:
+            h = ((h ^ b) * 0x100000001B3) & _MASK64
+    return _mix64(h)
+
+
+def slot_fit_floor(tightness, obs):
+    if obs < 3 or tightness < 0.16:
+        return -1.0
+    conf = min(1.0, (obs - 2) / 3.0)
+    return tightness * 0.50 * conf
+
+
+def _project_form_py(raw_utf8, d_slot, seed):
+    pos = []
+    n_bytes = len(raw_utf8)
+    i = 0
+    while i < n_bytes and len(pos) < 128:
+        pos.append(i)
+        c = raw_utf8[i]
+        if c < 0x80:
+            i += 1
+        elif (c & 0xE0) == 0xC0:
+            i += 2
+        elif (c & 0xF0) == 0xE0:
+            i += 3
+        elif (c & 0xF8) == 0xF0:
+            i += 4
+        else:
+            i += 1
+        if i > n_bytes:
+            i = n_bytes
+    length = len(pos)
+    pos.append(n_bytes)
+    if length == 0:
+        return [0.0] * d_slot
+    v = [0.0] * d_slot
+
+    def add(parts, wt):
+        h = _fnv1a64(parts, seed)
+        v[(h >> 1) % d_slot] += wt if (h & 1) else -wt
+
+    add((raw_utf8[pos[length - 1] : pos[length]], b"$"), 2.2)
+    if length >= 2:
+        add((raw_utf8[pos[length - 2] : pos[length]], b"$"), 3.0)
+    if length >= 3:
+        add((raw_utf8[pos[length - 3] : pos[length]], b"$"), 2.8)
+    if length >= 4:
+        add((raw_utf8[pos[length - 4] : pos[length]], b"$"), 2.0)
+    add((b"L2=", str(min(length, 14) // 2).encode("ascii")), 0.9)
+    add((b"L2s=", str((min(length, 14) + 1) // 2).encode("ascii")), 0.9)
+    add((b"^", raw_utf8[0 : pos[1]]), 0.25)
+    if length >= 2:
+        add((b"^", raw_utf8[0 : pos[2]]), 0.25)
+    norm = math.sqrt(sum(x * x for x in v))
+    if norm < 1e-8:
+        return [0.0] * d_slot
+    return [x / norm for x in v]
 
 
 class Backend:
@@ -381,6 +456,151 @@ class Backend:
 
     def scatter_row(self, x, i, y):
         return self._row(x, i, y)
+
+    def token_project_form(self, token, d_slot, seed=0):
+        if type(token) is not str or type(d_slot) is not int or d_slot < 1:
+            raise ValueError("invalid form projection arguments")
+        raw = token.casefold().encode("utf-8")
+        out = Tensor(self, (d_slot,), "F32", local=True)
+        seed_u64 = seed & _MASK64
+        if self.lib:
+            check(self.lib.mara_token_project_form(raw, len(raw), seed_u64, out.raw))
+        else:
+            out.data[:] = _project_form_py(raw, d_slot, seed_u64)
+        return out
+
+    def broca_slot_update(self, protos, obs, tightness, frame_id, slot_idx, tok_vec, alpha=0.0):
+        if (
+            len(protos.shape) != 3
+            or protos.dtype != "F32"
+            or obs.shape != protos.shape[:2]
+            or obs.dtype != "I32"
+            or tightness.shape != protos.shape[:2]
+            or tightness.dtype != "F32"
+        ):
+            raise ValueError("invalid broca profile buffers")
+        fcap, mslots, d_slot = protos.shape
+        if not (0 <= frame_id < fcap and 0 <= slot_idx < mslots):
+            raise ValueError("invalid frame or slot index")
+        if tok_vec.shape != (d_slot,) or tok_vec.dtype != "F32":
+            raise ValueError("invalid token vector")
+        alpha_f = F(alpha).value
+        if not (math.isfinite(alpha_f) and 0.0 <= alpha_f <= 1.0):
+            raise ValueError("invalid alpha")
+        if self.lib:
+            check(
+                self.lib.mara_broca_slot_update(
+                    protos.raw,
+                    obs.raw,
+                    tightness.raw,
+                    frame_id,
+                    slot_idx,
+                    tok_vec.raw,
+                    d_slot,
+                    alpha_f,
+                )
+            )
+            return
+        tv = tok_vec.data[:]
+        if not all(map(math.isfinite, tv)):
+            raise ValueError("non-finite token vector")
+        norm = math.sqrt(sum(float(x) * float(x) for x in tv))
+        if norm < 1e-8:
+            return
+        u = [float(x) / norm for x in tv]
+        slot_flat = frame_id * mslots + slot_idx
+        base = slot_flat * d_slot
+        n = obs.data[slot_flat]
+        if n <= 0:
+            protos.data[base : base + d_slot] = u
+            tightness.data[slot_flat] = 1.0
+            obs.data[slot_flat] = 1
+            return
+        p = [float(x) for x in protos.data[base : base + d_slot]]
+        sim = sum(a * b for a, b in zip(p, u))
+        w = (1.0 / (n + 1.0)) if alpha_f == 0.0 else float(alpha_f)
+        tmp = [(1.0 - w) * a + w * b for a, b in zip(p, u)]
+        pnorm = math.sqrt(sum(x * x for x in tmp))
+        if pnorm < 1e-8:
+            protos.data[base : base + d_slot] = [0.0] * d_slot
+        else:
+            protos.data[base : base + d_slot] = [x / pnorm for x in tmp]
+        if n == 1:
+            tightness.data[slot_flat] = sim
+        else:
+            tw = (1.0 / float(n)) if alpha_f == 0.0 else float(alpha_f)
+            tightness.data[slot_flat] = float(tightness.data[slot_flat]) + tw * (
+                sim - float(tightness.data[slot_flat])
+            )
+        if n < 2**31 - 1:
+            obs.data[slot_flat] = n + 1
+
+    def broca_slot_score(self, protos, obs, tightness, frame_ids, tok_vecs, slots=1):
+        if (
+            len(protos.shape) != 3
+            or protos.dtype != "F32"
+            or obs.shape != protos.shape[:2]
+            or obs.dtype != "I32"
+            or tightness.shape != protos.shape[:2]
+            or tightness.dtype != "F32"
+        ):
+            raise ValueError("invalid broca profile buffers")
+        fcap, mslots, d_slot = protos.shape
+        if slots not in (1, mslots):
+            raise ValueError("slots must be 1 or MAX_SLOTS")
+        if len(tok_vecs.shape) != 2 or tok_vecs.dtype != "F32" or tok_vecs.shape[1] != d_slot:
+            raise ValueError("invalid tok_vecs")
+        fids = tuple(frame_ids)
+        n_frames = len(fids)
+        n_toks = tok_vecs.shape[0]
+        if any(type(i) is not int or not 0 <= i < fcap for i in fids):
+            raise ValueError("invalid frame id")
+        out_shape = (n_frames, n_toks) if slots == 1 else (n_frames, mslots, n_toks)
+        out_fit = Tensor(self, out_shape, "F32", local=True)
+        out_pass = Tensor(self, out_shape, "I32", local=True)
+        if self.lib:
+            c_ids = (I * n_frames)(*fids) if n_frames else None
+            check(
+                self.lib.mara_broca_slot_score(
+                    protos.raw,
+                    obs.raw,
+                    tightness.raw,
+                    c_ids,
+                    n_frames,
+                    tok_vecs.raw,
+                    n_toks,
+                    d_slot,
+                    out_fit.raw,
+                    out_pass.raw,
+                )
+            )
+            return out_fit, out_pass
+        pd = protos.data
+        od = obs.data
+        td = tightness.data
+        kd = tok_vecs.data
+        fd = out_fit.data
+        qd = out_pass.data
+        for fi, fid in enumerate(fids):
+            for s in range(slots):
+                slot_flat = fid * mslots + s
+                n = od[slot_flat]
+                out_base = (fi * slots + s) * n_toks
+                if n <= 0:
+                    for ti in range(n_toks):
+                        fd[out_base + ti] = 0.0
+                        qd[out_base + ti] = 1
+                    continue
+                pbase = slot_flat * d_slot
+                fl = slot_fit_floor(float(td[slot_flat]), n)
+                for ti in range(n_toks):
+                    tbase = ti * d_slot
+                    dot = 0.0
+                    for j in range(d_slot):
+                        dot += float(pd[pbase + j]) * float(kd[tbase + j])
+                    fd[out_base + ti] = dot
+                    qd[out_base + ti] = 1 if dot >= fl else 0
+        return out_fit, out_pass
 
     def save(self, path, tensors, metadata=None):
         metadata = metadata or {}

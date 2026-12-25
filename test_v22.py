@@ -80,8 +80,14 @@ class LanguageTests(unittest.TestCase):
         p = SpeechPlan('engage', 'mid', salient_token='logs')
         self.assertIsNone(lang.select(p))
         p = replace(p, anchors=('data',))
-        self.assertIsNone(lang.select(replace(p, energy_band='low')))
         self.assertEqual(render(replace(p, frame=lang.select(p))), 'Logs and data?')
+        long_lang = BrocaFrames()
+        long_lang.ingest_text('\n'.join(
+            f'to {n} to {n} to to to?' for n in 'one two three four five six seven eight'.split()
+        ))
+        lp = SpeechPlan('engage', 'low', salient_token='logs', anchors=('data',))
+        self.assertIsNone(long_lang.select(lp))
+        self.assertIsNotNone(long_lang.select(replace(lp, energy_band='mid')))
 
     def test_clones(self):
         left, right = [replay(name)[1] for name in ('technical','casual')]

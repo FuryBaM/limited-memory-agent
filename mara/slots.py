@@ -225,10 +225,10 @@ def scale_brain(core, new_scale):
         (core.lexicon, core.lexicon._entries, new_scale.lexicon_cap),
         (core.self_regulation, core.self_regulation._slots, new_scale.self_reg_cap),
         (core.speaker_tactics, core.speaker_tactics._slots, new_scale.tactics_cap),
-        (core.broca_frames, core.broca_frames._frames, new_scale.broca_cap),
     ):
         rows.store.grow(cap)
         owner.capacity = cap
+    core.broca_frames.resize(new_scale.broca_cap, new_scale.d_core, backend=core.backend)
     core.field.active_limit = new_scale.active_cap
     core.synaptic = core.lexicon.synaptic = layer
     layer.on_evict = core.lexicon.evict

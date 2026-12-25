@@ -6,7 +6,7 @@ import math
 import struct
 
 from . import snapshot
-from .frames import ACTIONS
+from .frames import ACTIONS, MAX_SLOTS
 from .slots import BrainScale
 from .tensor_backend import Backend, unique
 
@@ -128,8 +128,22 @@ def export(core, path):
     keys = tensors["plastic.keys"] = make((core.scale.plastic_cap,), dtype="I32")
     for i in range(len(params)):
         keys.data[i] = i + 1
+    lang = core.broca_frames
+    d = lang.d_slot
+    b_proto = tensors["broca.slot_proto"] = make((core.scale.broca_cap, MAX_SLOTS, d), dtype="F32")
+    b_tight = tensors["broca.slot_tightness"] = make((core.scale.broca_cap, MAX_SLOTS), dtype="F32")
+    b_obs = tensors["broca.slot_obs"] = make((core.scale.broca_cap, MAX_SLOTS), dtype="I32")
+    for out_i, f in enumerate(lang._frames.values()):
+        src_i = f._binding[1]
+        p_src = src_i * MAX_SLOTS * d
+        p_dst = out_i * MAX_SLOTS * d
+        b_proto.data[p_dst : p_dst + MAX_SLOTS * d] = lang.slot_proto.data[p_src : p_src + MAX_SLOTS * d]
+        s_src = src_i * MAX_SLOTS
+        s_dst = out_i * MAX_SLOTS
+        b_tight.data[s_dst : s_dst + MAX_SLOTS] = lang.slot_tightness.data[s_src : s_src + MAX_SLOTS]
+        b_obs.data[s_dst : s_dst + MAX_SLOTS] = lang.slot_obs.data[s_src : s_src + MAX_SLOTS]
     meta = {
-        "mara.version": "24",
+        "mara.version": "25",
         "mara.state": snapshot.encode(data).decode(),
         "mara.actions": ",".join(ACTIONS),
     }
@@ -139,7 +153,7 @@ def export(core, path):
 def restore(cls, path, backend):
     tensors, meta = Backend(backend).load(path)
     try:
-        require(meta["mara.version"] in ("23","24") and meta["mara.actions"] == ",".join(ACTIONS))
+        require(meta["mara.version"] in ("23","24","25") and meta["mara.actions"] == ",".join(ACTIONS))
         data = json.loads(meta["mara.state"], object_pairs_hook=unique)
         scale = BrainScale(**data.get("brain_scale", {}))
 
@@ -178,7 +192,7 @@ def restore(cls, path, backend):
                         if present:
                             x = (upper << 32) + (x & 0xFFFFFFFF)
                     row[key] = x
-        require(("synaptic" in data) == (meta["mara.version"]=="24"))
+        require(("synaptic" in data) == (meta["mara.version"] in ("24","25")))
         data["checksum"] = sha256(snapshot.encode(data)).hexdigest()
         core = snapshot.restore(cls, data, backend,tensors=tensors)
         require(not tensors)
