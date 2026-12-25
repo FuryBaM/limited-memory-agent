@@ -1,5 +1,6 @@
-"""V21 local chat and legacy V10 evaluation fixtures."""
+"""V22 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
+from mara.frames import ACTIONS
 from mara.regulation import AXES as REGULATORS
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
@@ -95,13 +96,39 @@ def show_people(core):
                 break
 
 
+def show_language(language):
+    print(f'BrocaFrames {len(language)}/{language.capacity}')
+    print('Опоры:', ', '.join(f'{w} ({n})' for w,n in language.supports().most_common(12)) or '—')
+    print('action | frame | score | heat | uses')
+    for action in ACTIONS:
+        ranked = sorted(language.entries.values(),
+                        key=lambda f: (f.action_scores[action], f.heat, f.corpus_freq), reverse=True)
+        for f in ranked[:3]:
+            print(f"{action} | {' '.join(f.pattern)}{f.punct} | {f.action_scores[action]:+.3f} "
+                  f"| {f.heat:.2f} | {f.uses}")
+
+
+def read_session(state, paths):
+    if any(path.resolve() == state.resolve() for path in paths):
+        raise ValueError('Файл состояния нельзя использовать как книгу')
+    core = SocialCore.load(state) if state.exists() else SocialCore()
+    language = core.broca_frames
+    for path in paths:
+        with path.open(encoding='utf-8-sig') as stream:
+            result = language.ingest_stream(stream)
+        print(f'{path}  фраз={result.processed} принято={result.accepted} '
+              f'вытеснено={result.pruned} рамок={result.retained}/{language.capacity}')
+    core.save(state)
+    show_language(language)
+
+
 def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0.):
     buffer = bytearray()
     path = Path(state) if state else None
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /люди   /тишина [n]   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /люди   /язык   /тишина [n]   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = chat_line(core, sid, idle_sec, buffer).strip()
@@ -115,6 +142,9 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0.):
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd == '/язык':
+                show_language(core.broca_frames)
                 continue
             if cmd == '/люди':
                 show_people(core)
@@ -212,6 +242,7 @@ if __name__=='__main__':
     import argparse
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--read', type=Path, nargs='+', action='extend', help='Прочитать файлы UTF-8')
     mode.add_argument('--chat', action='store_true')
     mode.add_argument('--grow', type=int, metavar='N', help='Число шагов в мире')
     parser.add_argument('--seed', type=int, default=0)
@@ -220,7 +251,14 @@ if __name__=='__main__':
     args = parser.parse_args()
     if not 0 <= args.idle_sec < float('inf'):
         parser.error('--idle-sec требует конечное неотрицательное число')
-    if args.grow is not None:
+    if args.read:
+        if not args.state:
+            parser.error('--read требует --state')
+        try:
+            read_session(args.state, args.read)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    elif args.grow is not None:
         if not args.state:
             parser.error('--grow требует --state для сохранения результата')
         if args.grow < 0 or not 0 <= args.seed < 2**63:

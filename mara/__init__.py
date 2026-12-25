@@ -6,7 +6,9 @@ from .field import PlasticField
 from .contracts import ObservationInput, BrocaImpulse, SelfReport, SpeechPlan
 from .habits import SpeechHabits
 from .core import SocialCore
-from .broca import render, render_self_report
+from .broca import render
+from .frames import BrocaFrames
+from .report import render_self_report
 
 
 def respond(core, packet, renderer=None):

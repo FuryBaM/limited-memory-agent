@@ -39,6 +39,7 @@ class Trace:
     recovery: float = 0.
     tokens: tuple[str, ...] = ()
     habits: tuple[str, ...] = ()
+    frame_id: str | None = None
     baseline: Baseline | None = None
     trial: Trial | None = None
 

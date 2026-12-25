@@ -22,6 +22,11 @@ def packet(text, sid='A'):
     return dict(speaker_id=sid, features=StructuralInputAdapter().extract(text))
 
 
+def corpus(*patterns):
+    nouns = 'восстановление различение обновление вычисление объяснение испытание исполнение завершение'
+    return ' '.join(pattern.replace('_', word) for pattern in patterns for word in nouns.split())
+
+
 def conversation(core, turns=40):
     for i in range(turns):
         text = TASK[i%2]
@@ -58,37 +63,39 @@ class VoiceTests(unittest.TestCase):
         spy.assert_not_called()
 
     def test_shortening_and_no_exact_repeats(self):
+        language = SocialCore().broca_frames
+        language.ingest_text(corpus('ну _?', 'так _?', '_ же?', 'вот _?', 'где _?', 'про _?',
+                                    'ну _ же?', 'так _ же?', 'где _ тут?', 'вот _ же?'))
         for action in ACTIONS:
             lengths = []
             for band in ('low', 'mid', 'high'):
-                p = SpeechPlan(action, band, opener='короче', rhythm='question')
+                p = SpeechPlan(action, band, salient_token='пример', rhythm='question')
                 lines = []
                 for _ in range(6):
-                    line = render(replace(p, recent_replies=tuple(lines)))
+                    p = replace(p, recent_replies=tuple(lines))
+                    line = render(replace(p, frame=language.select(p)))
                     self.assertNotIn(line, lines)
                     self.assertNotRegex(line, r'«»|  | [?.!,]|[.,][.,]')
                     lines.append(line)
                     if band == 'low':
-                        self.assertLessEqual(len(line.split()), 3)
-                        self.assertNotIn('Короче', line)
+                        self.assertLessEqual(len(line.split()), 2)
                 lengths.append(sum(map(len, lines)))
             self.assertLess(lengths[0], min(lengths[1:]))
 
     def test_repeated_opening_allowed(self):
         c = SocialCore(seed=2, regen=.16)
-        # Look for a run rather than requiring the first five turns to pay.
-        for i in range(100):
-            respond(c, packet(TASK[i % 2]))
-            lines = c.memory.speakers['A'].recent_replies
-            if len(lines) == 5 and all(line.startswith('Ну,') for line in lines):
-                break
+        c.ingest_text(corpus('ну _?'))
+        for word in 'база сумма рассказ задача выбор'.split():
+            respond(c, packet(word))
+        lines = c.memory.speakers['A'].recent_replies
         self.assertEqual(len(set(lines)), 5)
-        self.assertTrue(all(line.startswith('Ну,') for line in lines))
+        self.assertTrue(all(line.startswith('Ну ') for line in lines))
 
     def test_context_and_echo(self):
-        p = SpeechPlan('engage', 'mid')
-        self.assertNotEqual(render(p), render(replace(p, surprise_band='high')))
-        self.assertNotEqual(render(p), render(replace(p, contradiction='sharp')))
+        c = SocialCore()
+        d = c.process(packet('Тут противоречие в расчётах.'))
+        plan = c.build_speech_plan('A', d)
+        self.assertEqual((plan.surprise_band, plan.contradiction), ('high', 'sharp'))
         c = SocialCore()
         for _ in range(16):
             c.process(packet('скрипт'))
@@ -97,10 +104,10 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(d.intent, 'pushback')
         plan, = spy.call_args.args
         self.assertEqual((plan.assoc_band, plan.salient_token), ('negative', 'скрипт'))
-        self.assertIn('«скрипт»', line)
-        self.assertNotIn('«', render(replace(plan, recent_replies=(line,))))
+        self.assertEqual(line, 'Скрипт!')
+        self.assertEqual(render(replace(plan, recent_replies=(line,))), line)
         for dirty in (None, '', '123', 'два слова', '!!!'):
-            self.assertNotIn('«', render(replace(plan, salient_token=dirty)))
+            self.assertEqual(render(replace(plan, salient_token=dirty)), '!')
 
     def test_credit_only_for_spoken_turns(self):
         c = SocialCore(regen=.16)
@@ -131,6 +138,7 @@ class VoiceTests(unittest.TestCase):
         winners = set()
         for seed in (0, 5, 13, 16, 42):
             c = SocialCore(seed=seed, regen=.16)
+            c.ingest_text(corpus('ну _?', 'так _?', '_ же?', 'вот _?', 'где _?', 'про _?', '_ тут?', '_ как?'))
             conversation(c)
             winner = c.habits.dominant()
             self.assertGreater(c.habits.entries[winner].heat, 0.)

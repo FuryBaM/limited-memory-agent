@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from dual_v9 import Cell
-from .broca import VOCAB
+from .memory import SPEECH_RESERVE
 from .contracts import identity, unit
 from .field import ACTIVE_LIMIT, DEFAULT_REGEN, EFFORT, TOTAL_LIMIT, Parameter
 from .memory import Speaker, projection
@@ -26,7 +26,7 @@ def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def save(m, field, path, lexicon, habits, regulator, personal, silence):
+def save(m, field, path, lexicon, habits, regulator, personal, silence, language):
     path = Path(path)
     def layer(table):
         # Preserve insertion order for ties during eviction.
@@ -72,6 +72,7 @@ def save(m, field, path, lexicon, habits, regulator, personal, silence):
                 data['speakers'][sid]['contact'] = speaker.contact
     data['speaker_tactics'] = [[sid, action, asdict(s)] for (sid, action), s in personal.slots.items()]
     data['idle'] = asdict(silence)
+    data['broca_frames'] = language.dump()
     for sid, s in m.speakers.items():
         data['speakers'][sid].update({k: getattr(s, k) for k in CONTACT_FIELDS})
     data['checksum'] = sha256(encode(data)).hexdigest()
@@ -119,10 +120,15 @@ def restore(cls, data):
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if 'broca_frames' in data:
+        extra.add('broca_frames')
     if 'idle' in data or 'speaker_tactics' in data:
         extra.update(('idle', 'speaker_tactics'))
         require(type(data['speaker_tactics']) is list and len(data['speaker_tactics']) <= tactics.LIMIT)
-        require(type(data['idle']) is dict and set(data['idle']) == {f.name for f in fields(idle.IdleState)})
+        keys = {f.name for f in fields(idle.IdleState)}
+        if 'broca_frames' not in data:
+            keys.remove('frame_id')
+        require(type(data['idle']) is dict and set(data['idle']) == keys)
     if 'self_regulation' in data:
         extra.add('self_regulation')
         block = data['self_regulation']
@@ -144,7 +150,7 @@ def restore(cls, data):
     integer(data['limit'], 1, 200)
     integer(data['clock'])
     require(type(data['speakers']) is dict)
-    used = len(VOCAB) + 2 * len(data['speakers'])
+    used = SPEECH_RESERVE + 2 * len(data['speakers'])
     for key in ('seeds', 'fast', 'archive'):
         require(type(data[key]) is list)
         used += len(data[key])
@@ -239,6 +245,14 @@ def restore(cls, data):
             core.habits._entries[key] = habit
     if 'self_regulation' in data:
         restore_regulation(core.self_regulation, data['self_regulation'], m.clock)
+    if 'broca_frames' in data:
+        core.broca_frames.restore(data['broca_frames'])
+        fid = core.idle.frame_id
+        if fid is not None:
+            require(core.idle.waiting is not None and type(fid) is str and
+                    re.fullmatch('[1-9a-f][0-9a-f]{0,15}', fid) and int(fid,16) <= core.broca_frames.serial)
+    else:
+        core.broca_frames.frozen = core.field.frozen
     return core
 
 

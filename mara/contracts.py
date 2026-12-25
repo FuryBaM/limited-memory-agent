@@ -119,3 +119,12 @@ class SpeechPlan:
     rhythm: str = 'short'
     reason: str = ''
     variant: int = 0
+    anchors: tuple[str, ...] = ()
+    frame: 'FrameChoice | None' = None
+
+
+@dataclass(frozen=True, slots=True)
+class FrameChoice:
+    frame_id: str
+    pattern: tuple[str, ...]
+    punct: str

@@ -7,8 +7,8 @@ from secrets import token_hex
 from .context import contextual_features
 from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, SpeechPlan, identity
 from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
-from .memory import DualMemory, Speaker
-from .broca import VOCAB
+from .memory import DualMemory, Speaker, SPEECH_RESERVE
+from .frames import BrocaFrames, SLOT
 from . import legacy, snapshot, idle, broca
 from .tactics import SpeakerTactics
 from .signals import AXES, ChannelState, read_signal
@@ -27,13 +27,23 @@ class SocialCore:
         self.habits = SpeechHabits(frozen)
         self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
-        self.memory = DualMemory(len(VOCAB),limit,seeds)
+        self.memory = DualMemory(SPEECH_RESERVE,limit,seeds)
         self.self_regulation = SelfRegulation()
         self.last_controls = Controls()
         self.reconfig_cost = 0.
         self._last_dialogue = None
         self.speaker_tactics = SpeakerTactics()
         self.idle = idle.IdleState()
+        self.broca_frames = BrocaFrames()
+        self.broca_frames.frozen = frozen
+
+    def ingest_text(self, text):
+        return self.broca_frames.ingest_text(text)
+
+    def _voice(self, plan):
+        frame = self.broca_frames.select(plan)
+        opener = frame.pattern[0] if frame and frame.pattern[0] != SLOT else 'dry'
+        return replace(plan, frame=frame, opener=opener)
 
     @property
     def energy(self):
@@ -70,12 +80,15 @@ class SocialCore:
             return idle.IdleResult()
         s = self.memory.speakers[sid]
         variant = int(digest(self.field.seed, state.ticks, self.memory.clock)[:12], 16)
-        opener, rhythm = self.habits.choose('engage', 'low', variant, 0.)
+        opener, rhythm = self.habits.choose('engage', 'low', variant, 0., self.broca_frames.openers())
         plan = SpeechPlan('initiate', 'high' if self.energy - idle.COST > .7 else 'mid',
                           salient_token=s.echo, habit_weights=self.habits.weights(),
                           recent_replies=s.recent_replies, opener=opener, rhythm=rhythm,
                           variant=variant)
+        plan = self._voice(plan)
         text = (renderer or broca.render)(plan)
+        if text and (renderer is None or renderer is broca.render):
+            state.frame_id = self.broca_frames.spoken(plan.frame, 'initiate')
         self.field.energy -= idle.COST
         state.pressure, state.cooldown = 0., idle.COOLDOWN
         state.waiting, state.age = sid, 0
@@ -87,6 +100,8 @@ class SocialCore:
         return idle.IdleResult('initiate', sid, text)
 
     def _close_initiative(self, delta, reason):
+        self.broca_frames.settle(self.idle.frame_id, 'initiate', delta)
+        self.idle.frame_id = None
         self.speaker_tactics.settle(self.idle.waiting, 'initiate', delta)
         self.idle.waiting, self.idle.age = None, 0
         self.field.prev_delta = delta
@@ -97,7 +112,8 @@ class SocialCore:
                        negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
 
     def save(self, path):
-        snapshot.save(self.memory, self.field, path, self.lexicon, self.habits, self.self_regulation, self.speaker_tactics, self.idle)
+        snapshot.save(self.memory, self.field, path, self.lexicon, self.habits,
+                      self.self_regulation, self.speaker_tactics, self.idle, self.broca_frames)
 
     @classmethod
     def load(cls, path):
@@ -132,17 +148,24 @@ class SocialCore:
             support = max((p.heat * max(0., p.weight)
                            for key in (*trace.keys, (signal, action))
                            if (p := self.field.active.get(key))), default=0.)
-            opener, rhythm = self.habits.choose(action, surprise, variant, support)
-        return SpeechPlan(action, energy, surprise, conflict, self.field.assoc_band,
+            opener, rhythm = self.habits.choose(action, surprise, variant, support, self.broca_frames.openers())
+        words = tuple(t for t in (trace.tokens if trace else ())
+                      if t.isalpha() and len(t) <= 32 and t != token)
+        plan = SpeechPlan(action, energy, surprise, conflict, self.field.assoc_band,
                           token, self.habits.weights(), speaker.recent_replies,
-                          opener, rhythm, reason, variant)
+                          opener, rhythm, reason, variant, tuple(sorted(words, key=len, reverse=True)[:2]))
+        return self._voice(plan)
 
     def record_speech(self, sid, plan, text):
         speaker = self.memory.speakers[sid]
         speaker.recent_replies = (*speaker.recent_replies[-4:], text)
-        if speaker.pending_turn and plan.energy_band != 'low':
-            keys = plan.opener, f'{plan.action}/{plan.surprise_band}/{plan.rhythm}'
-            speaker.pending_turn = replace(speaker.pending_turn, habits=keys)
+        if speaker.pending_turn:
+            fid = self.broca_frames.spoken(plan.frame, plan.action)
+            keys = ()
+            if plan.energy_band != 'low':
+                rhythm = 'question' if text.endswith('?') else 'pause' if text.endswith('…') else 'short'
+                keys = plan.opener, f'{plan.action}/{plan.surprise_band}/{rhythm}'
+            speaker.pending_turn = replace(speaker.pending_turn, habits=keys, frame_id=fid)
 
     def process_with_token(self,packet):
         """Return receipt separately so the speech contract never carries credentials."""
@@ -207,7 +230,7 @@ class SocialCore:
         if obs.channel != 'feedback':
             facts = obs.features
             if signal is not None:
-                facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens')}
+                facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens', 'language')}
                 if not facts:
                     facts = {k:obs.features[k] for k in AXES}
                 self.field.energy = min(1., self.energy + self.field.regen)
@@ -222,6 +245,7 @@ class SocialCore:
             if obs.benefit is None and not isinstance(obs.features, ChannelState):
                 self.idle.pressure = 0.
             if dialogue:
+                self.broca_frames.tick()
                 self._switch(sid)
             if signal:
                 s.channel_only = not dialogue
@@ -229,8 +253,10 @@ class SocialCore:
                 s.channel_only = True
             result = self._turn(obs,s,nodes,signal,tokens)
             if self.idle.waiting == sid and (s.locked or s.cold or s.channel_only):
-                self.idle.waiting, self.idle.age = None, 0
+                self.idle.waiting, self.idle.age, self.idle.frame_id = None, 0, None
             if dialogue:
+                if not s.locked:
+                    self.broca_frames.hear(obs.features.get('language', ()))
                 s.last_signal = signal
                 if s.pending_turn:
                     s.last_risk = s.pending_turn.risk
@@ -258,6 +284,7 @@ class SocialCore:
         trace = speaker.pending_turn
         if not speaker.channel_only:
             self.speaker_tactics.settle(sid, trace.action, self.field.prev_delta)
+        self.broca_frames.settle(trace.frame_id, trace.action, self.field.prev_delta)
         self.lexicon.settle(trace.tokens, self.field.prev_delta)
         if not self.field.frozen:
             self.habits.settle(trace.habits, self.field.prev_delta)

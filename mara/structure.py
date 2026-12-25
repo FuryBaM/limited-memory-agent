@@ -2,6 +2,8 @@
 import re
 from typing import Any
 from .lexicon import tokenize
+from itertools import islice
+from .frames import phrases
 
 _WORD = re.compile(r'[а-я]+')
 _QUOTE = re.compile(r'«([^»]*)»|"([^"]*)"|„([^“]*)“|“([^”]*)”')
@@ -166,6 +168,7 @@ class StructuralInputAdapter(ClauseParser):
         shifting = change or contrast or clash or unseen
         facts.update(
             tokens=tokenize(text),
+            language=list(islice(phrases(text), 16)),
             surprise_band='high' if clash or change or unseen else 'mid' if contrast else 'low',
             contradiction='sharp' if clash else 'mild' if contrast else 'none',
             repetition='high' if repeated else 'low' if shifting or len(words) > 7 else 'mid',

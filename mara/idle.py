@@ -16,6 +16,7 @@ class IdleState:
     waiting: str | None = None
     age: int = 0
     previous_energy: float | None = None
+    frame_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

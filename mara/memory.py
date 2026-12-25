@@ -5,6 +5,9 @@ from dual_v9 import Cell
 from .field import Trace
 
 # Ordinary observations with support, never commands or patterns over raw text.
+# V10–21 reserved four logical records for speech. Preserve the accounting
+# for old snapshots even though actual constructions now have their own cap.
+SPEECH_RESERVE = 4
 SEEDS = {
     ('intent','request'):(.95,.02), ('intent','normal'):(.9,.02),
     ('tone','respectful'):(.9,.01), ('intent','respectful'):(.9,.02),

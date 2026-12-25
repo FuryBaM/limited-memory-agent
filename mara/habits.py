@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from random import Random
 
-OPENERS = ('dry', 'ну', 'короче', 'слушай', 'ладно', 'так', 'блин')
+def opener_key(key):
+    return key.isalpha() and 1 <= len(key) <= 6 and key == key.lower()
+
 RHYTHMS = ('short', 'pause', 'question')
 LIMIT = 32
 
@@ -11,7 +13,7 @@ LIMIT = 32
 def valid_key(key):
     if not isinstance(key, str):
         return False
-    if key in OPENERS:
+    if opener_key(key):
         return True
     parts = key.split('/')
     return (len(parts) == 3 and parts[0] in ('engage', 'refuse', 'pushback', 'brush_off')
@@ -46,7 +48,7 @@ class SpeechHabits:
         return tuple((key, h.score, h.heat, h.hits) for key, h in self._entries.items())
 
     def dominant(self):
-        hot = [k for k, h in self._entries.items() if k in OPENERS and h.strength() > 0]
+        hot = [k for k, h in self._entries.items() if opener_key(k) and h.strength() > 0]
         return max(hot, key=lambda k: self._entries[k].strength(), default='dry')
 
     def tick(self):
@@ -54,7 +56,7 @@ class SpeechHabits:
             for h in self._entries.values():
                 h.heat *= .993
 
-    def choose(self, action, surprise, seed, support):
+    def choose(self, action, surprise, seed, support, openers=()):
         rng = Random(seed)
 
         def pick(keys):
@@ -64,7 +66,7 @@ class SpeechHabits:
             return max(keys, key=lambda k: self._entries.get(k, Habit()).strength() + rng.random()*.14)
 
         rhythm = pick([f'{action}/{surprise}/{r}' for r in RHYTHMS])
-        return pick(OPENERS), rhythm.rsplit('/', 1)[1]
+        return pick(('dry', *openers)), rhythm.rsplit('/', 1)[1]
 
     def settle(self, keys, delta):
         if self.frozen:
