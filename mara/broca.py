@@ -64,6 +64,16 @@ def _start(opener, body):
 
 def render(plan: SpeechPlan) -> str:
     """Pure realization. Six distinct cores outnumber the five remembered lines."""
+    if plan.action == 'initiate':
+        starts = ('продолжим', 'ты ещё здесь', 'вернёмся к разговору',
+                  'есть минутка', 'как там дела', 'можно тебя спросить')
+        if plan.salient_token and '«' not in ''.join(plan.recent_replies[-2:]):
+            return _start(plan.opener, f'помнишь про «{plan.salient_token}»? Как там дела?')
+        for i in range(len(starts)):
+            body = starts[(plan.variant+i) % len(starts)]
+            line = _start(plan.opener, body + '?')
+            if line not in plan.recent_replies:
+                return line
     low = plan.energy_band == 'low'
     kind = _register(plan)
     choices = _SHORT[plan.action] if low else _CORES[kind]

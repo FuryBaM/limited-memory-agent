@@ -16,7 +16,7 @@ def dialogue_return(trace, signal, risk, trust, friction, profile, energy):
     worse = trust < before.trust or risk > trace.risk
     negative = friction <= -.25
     resolved = trace.signature[1] == 'sharp' and signal[1] == 'none'
-    if trace.action == 'engage':
+    if trace.action in ('engage', 'initiate'):
         if worse or negative:
             return 0.
         # A new coordinate has value only if supported by hot working weights.

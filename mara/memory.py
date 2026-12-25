@@ -20,6 +20,10 @@ SEEDS = {
 class Speaker:
     trust: float = .9
     contact: float | None = None
+    channel_only: bool = False
+    echo: str | None = None
+    last_signal: tuple | None = None
+    last_risk: float = 0.
     locked: bool = False
     cold: bool = False
     streak: int = 0
@@ -32,7 +36,7 @@ class Speaker:
     last_context: str | None = None
     pending_turn: Trace | None = None
     recent_replies: tuple[str, ...] = ()
-    pending: tuple[str, tuple] | None = None
+    pending: dict[str, tuple] | None = None
 
     @property
     def trace(self):

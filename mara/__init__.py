@@ -1,3 +1,5 @@
+from .tactics import SpeakerTactics
+from .idle import IdleResult
 from .regulation import SelfRegulation
 from .lexicon import AssociativeLexicon
 from .field import PlasticField
@@ -9,16 +11,15 @@ from .broca import render, render_self_report
 
 def respond(core, packet, renderer=None):
     obs = ObservationInput(**packet) if isinstance(packet, dict) else packet
-    with core._lock:
-        decision = core.process(obs)
-        if not decision.allow_speech:
-            return decision, ''
-        if renderer is not None and renderer is not render and 'surprise_band' not in obs.features:
-            # Pre-V16 custom callbacks retain their original four-argument API.
-            return decision, renderer(decision.intent, decision.tone, tuple(decision.reason_nodes),
-                                      tuple(decision.counterfactuals))
-        plan = core.build_speech_plan(obs.speaker_id, decision)
-        text = (renderer or render)(plan)
-        if text and (renderer is None or renderer is render):
-            core.record_speech(obs.speaker_id, plan, text)
-        return decision, text
+    decision = core.process(obs)
+    if not decision.allow_speech:
+        return decision, ''
+    if renderer is not None and renderer is not render and 'surprise_band' not in obs.features:
+        # Pre-V16 custom callbacks retain their original four-argument API.
+        return decision, renderer(decision.intent, decision.tone, tuple(decision.reason_nodes),
+                                  tuple(decision.counterfactuals))
+    plan = core.build_speech_plan(obs.speaker_id, decision)
+    text = (renderer or render)(plan)
+    if text and (renderer is None or renderer is render):
+        core.record_speech(obs.speaker_id, plan, text)
+    return decision, text

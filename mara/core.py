@@ -3,14 +3,14 @@ from dataclasses import replace
 from .lexicon import AssociativeLexicon, assoc_band, read_tokens, salient
 from .habits import SpeechHabits
 from secrets import token_hex
-from threading import RLock
 
 from .context import contextual_features
 from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, SpeechPlan, identity
 from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
-from . import legacy, snapshot
+from . import legacy, snapshot, idle, broca
+from .tactics import SpeakerTactics
 from .signals import AXES, ChannelState, read_signal
 from .outcome import Baseline
 from .regulation import SelfRegulation, Controls
@@ -32,59 +32,110 @@ class SocialCore:
         self.last_controls = Controls()
         self.reconfig_cost = 0.
         self._last_dialogue = None
-        self._lock = RLock()
+        self.speaker_tactics = SpeakerTactics()
+        self.idle = idle.IdleState()
 
     @property
     def energy(self):
         return self.field.energy
 
+    def tick_idle(self, renderer=None):
+        """Advance one silent step. No clock, threads or incoming observation."""
+        state = self.idle
+        state.ticks += 1
+        self.field.last_action = self.field.last_zone = self.field.prev_delta = None
+        self.field.delta_reason = 'neutral'
+        self.reconfig_cost = 0.
+        if state.previous_energy is None:
+            state.previous_energy = self.energy
+        self.field.energy = min(1., self.energy + idle.REGEN)
+        reg = self.self_regulation
+        reg.streak = max(0, reg.streak - 1)
+        self.speaker_tactics.tick()
+        state.cooldown = max(0, state.cooldown - 1)
+        if state.waiting is not None:
+            state.age += 1
+            if state.age >= idle.TIMEOUT:
+                sid = state.waiting
+                self._close_initiative(-idle.COST, 'ignored')
+                return idle.IdleResult(target_id=sid, prev_delta=-idle.COST, delta_reason='ignored')
+            return idle.IdleResult()
+        if state.cooldown or reg.stress != 'calm' or self.energy < .7:
+            return idle.IdleResult()
+        threshold, sid = idle.target(self.memory.speakers, self.speaker_tactics, reg)
+        if sid is None:
+            return idle.IdleResult()
+        state.pressure = min(1., state.pressure + (self.energy - .7)*.55)
+        if state.pressure < threshold:
+            return idle.IdleResult()
+        s = self.memory.speakers[sid]
+        variant = int(digest(self.field.seed, state.ticks, self.memory.clock)[:12], 16)
+        opener, rhythm = self.habits.choose('engage', 'low', variant, 0.)
+        plan = SpeechPlan('initiate', 'high' if self.energy - idle.COST > .7 else 'mid',
+                          salient_token=s.echo, habit_weights=self.habits.weights(),
+                          recent_replies=s.recent_replies, opener=opener, rhythm=rhythm,
+                          variant=variant)
+        text = (renderer or broca.render)(plan)
+        self.field.energy -= idle.COST
+        state.pressure, state.cooldown = 0., idle.COOLDOWN
+        state.waiting, state.age = sid, 0
+        self.field.last_action = 'initiate'
+        # One outstanding action for this contact. No fabricated verdict on
+        # a previous turn superseded by our own initiative.
+        s.pending = s.pending_turn = None
+        s.recent_replies = (*s.recent_replies[-4:], text)
+        return idle.IdleResult('initiate', sid, text)
+
+    def _close_initiative(self, delta, reason):
+        self.speaker_tactics.settle(self.idle.waiting, 'initiate', delta)
+        self.idle.waiting, self.idle.age = None, 0
+        self.field.prev_delta = delta
+        self.field.delta_reason = reason
+
     def build_self_report(self) -> SelfReport:
-        with self._lock:
-            return replace(self.field.report(), dominant_habit=self.habits.dominant(), assoc_count=len(self.lexicon),
-                           negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
+        return replace(self.field.report(), dominant_habit=self.habits.dominant(), assoc_count=len(self.lexicon),
+                       negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
 
     def save(self, path):
-        with self._lock:
-            snapshot.save(self.memory, self.field, path, self.lexicon, self.habits, self.self_regulation)
+        snapshot.save(self.memory, self.field, path, self.lexicon, self.habits, self.self_regulation, self.speaker_tactics, self.idle)
 
     @classmethod
     def load(cls, path):
         return snapshot.load(cls, path)
 
     def build_speech_plan(self, sid, decision):
-        """Snapshot the current action while the caller holds the turn lock."""
+        """Snapshot the current action in the synchronous turn loop."""
         if not decision.allow_speech:
             raise ValueError('speech gate closed')
-        with self._lock:
-            speaker = self.memory.speakers[sid]
-            trace = speaker.pending_turn
-            action = 'engage' if decision.intent == 'reply' else decision.intent
-            signal = trace.signature if trace and isinstance(trace.signature, tuple) else None
-            surprise, conflict = signal[:2] if signal else ('low', 'none')
-            energy = 'low' if self.energy < .30 else 'high' if self.energy > .70 else 'mid'
-            reason = ''
-            if action == 'refuse':
-                causes = decision.reason_nodes
-                if 'contradiction=1' in causes:
-                    reason = 'conflict'
-                elif any('coercion' in n for n in causes):
-                    reason = 'force'
-                elif any('pressure' in n for n in causes):
-                    reason = 'pressure'
-            token = salient(self.lexicon.entries, trace.tokens if trace else (),
-                            action, self.field.assoc_band)
-            variant = int(digest(self.field.seed, self.memory.clock, action, signal,
-                                 len(self.field.active))[:12], 16)
-            opener, rhythm = 'dry', 'short'
-            if trace and energy != 'low':
-                # A supported action needs fewer exploratory variations.
-                support = max((p.heat * max(0., p.weight)
-                               for key in (*trace.keys, (signal, action))
-                               if (p := self.field.active.get(key))), default=0.)
-                opener, rhythm = self.habits.choose(action, surprise, variant, support)
-            return SpeechPlan(action, energy, surprise, conflict, self.field.assoc_band,
-                              token, self.habits.weights(), speaker.recent_replies,
-                              opener, rhythm, reason, variant)
+        speaker = self.memory.speakers[sid]
+        trace = speaker.pending_turn
+        action = 'engage' if decision.intent == 'reply' else decision.intent
+        signal = trace.signature if trace and isinstance(trace.signature, tuple) else None
+        surprise, conflict = signal[:2] if signal else ('low', 'none')
+        energy = 'low' if self.energy < .30 else 'high' if self.energy > .70 else 'mid'
+        reason = ''
+        if action == 'refuse':
+            causes = decision.reason_nodes
+            if 'contradiction=1' in causes:
+                reason = 'conflict'
+            elif any('coercion' in n for n in causes):
+                reason = 'force'
+            elif any('pressure' in n for n in causes):
+                reason = 'pressure'
+        token = salient(self.lexicon.entries, trace.tokens if trace else (),
+                        action, self.field.assoc_band)
+        variant = int(digest(self.field.seed, self.memory.clock, action, signal,
+                             len(self.field.active))[:12], 16)
+        opener, rhythm = 'dry', 'short'
+        if trace and energy != 'low':
+            # A supported action needs fewer exploratory variations.
+            support = max((p.heat * max(0., p.weight)
+                           for key in (*trace.keys, (signal, action))
+                           if (p := self.field.active.get(key))), default=0.)
+            opener, rhythm = self.habits.choose(action, surprise, variant, support)
+        return SpeechPlan(action, energy, surprise, conflict, self.field.assoc_band,
+                          token, self.habits.weights(), speaker.recent_replies,
+                          opener, rhythm, reason, variant)
 
     def record_speech(self, sid, plan, text):
         speaker = self.memory.speakers[sid]
@@ -95,39 +146,35 @@ class SocialCore:
 
     def process_with_token(self,packet):
         """Return receipt separately so the speech contract never carries credentials."""
-        with self._lock:
-            obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
-            decision = self.process(obs)
-            return decision,self.action_token(obs.speaker_id)
+        obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
+        decision = self.process(obs)
+        return decision,self.action_token(obs.speaker_id)
 
     def action_token(self,speaker_id):
-        with self._lock:
-            s = self.memory.speakers.get(speaker_id)
-            return s.pending[0] if s and s.pending else None
+        s = self.memory.speakers.get(speaker_id)
+        return next(iter(s.pending), None) if s and s.pending else None
 
     def diagnostics(self,speaker_id):
-        with self._lock:
-            m = self.memory
-            s = m.speakers[speaker_id]
-            return dict(trust=s.trust if s.contact is None else s.contact,locked=s.locked,cold=s.cold,turns=s.turns,
-                        fast_error=s.fast_error,archive_error=s.archive_error,
-                        surprise=s.surprise,harm=s.harm,benefit=s.benefit,
-                        fast=sum(k[0]==speaker_id for k in m.fast),
-                        archive=sum(k[0]==speaker_id for k in m.archive),
-                        used=m.used,peak=m.peak)
+        m = self.memory
+        s = m.speakers[speaker_id]
+        return dict(trust=s.trust if s.contact is None else s.contact,locked=s.locked,cold=s.cold,turns=s.turns,
+                    fast_error=s.fast_error,archive_error=s.archive_error,
+                    surprise=s.surprise,harm=s.harm,benefit=s.benefit,
+                    fast=sum(k[0]==speaker_id for k in m.fast),
+                    archive=sum(k[0]==speaker_id for k in m.archive),
+                    used=m.used,peak=m.peak)
 
     def new_session(self,speaker_id):
         identity(speaker_id)
-        with self._lock:
-            s = self.memory.speakers[speaker_id]
-            s.pending = None
-            s.pending_turn = None
-            s.recent_replies = ()
-            if s.locked:
-                s.locked = False
-                s.cold = True
-                s.streak = 0
-            return s.trust if s.contact is None else s.contact
+        s = self.memory.speakers[speaker_id]
+        s.pending = None
+        s.pending_turn = None
+        s.recent_replies = ()
+        if s.locked:
+            s.locked = False
+            s.cold = True
+            s.streak = 0
+        return s.trust if s.contact is None else s.contact
 
     def process(self,packet):
         obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
@@ -136,63 +183,81 @@ class SocialCore:
         signal = read_signal(obs.features) if obs.benefit is None else None
         tokens = read_tokens(obs.features) if signal is not None else ()
         sid = obs.speaker_id
-        with self._lock:
-            m = self.memory
-            s = m.speakers.get(sid)
-            if obs.channel == 'feedback' and self.action_token(sid) != obs.action_token:
+        m = self.memory
+        s = m.speakers.get(sid)
+        if obs.channel == 'feedback':
+            # Claim the single-use receipt in one operation.
+            receipt = s.pending if s else None
+            nodes = receipt.pop(obs.action_token, None) if receipt is not None else None
+            if nodes is None:
                 raise ValueError('invalid, stale or foreign action_token')
-            self.reconfig_cost = 0.
-            self.field.tick(self.last_controls.plasticity_rate if self.self_regulation.enabled else 0.)
-            self.last_controls = Controls()
-            if not self.field.frozen:
-                self.self_regulation.tick()
-            self.lexicon.tick()
-            if not self.field.frozen:
-                self.habits.tick()
-            if s is None:
-                if not m.room(3):
-                    return impulse('SILENCE','none',0.,['capacity'])
-                s = m.speakers[sid] = Speaker()
-            if obs.channel == 'feedback':
-                nodes = s.pending[1]
-            else:
-                facts = obs.features
-                if signal is not None:
-                    facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens')}
-                    if not facts:
-                        facts = {k:obs.features[k] for k in AXES}
-                    self.field.energy = min(1., self.energy + self.field.regen)
-                nodes = m.project(sid, contextual_features(facts))
-            # One outstanding action per speaker. Any new turn supersedes it.
-            s.pending = None
-            m.clock += 1
-            m.scratch = 1
-            m.check()
-            try:
-                dialogue = signal is not None and not isinstance(obs.features, ChannelState)
-                if dialogue:
-                    self._switch(sid)
-                result = self._turn(obs,s,nodes,signal,tokens)
-                if dialogue and s.pending_turn:
-                    s.pending_turn = replace(s.pending_turn, baseline=Baseline(
-                        self.energy, s.trust, self.field.assoc_score,
-                        self.field.profile_value(signal, sid)))
-                if signal is not None:
-                    # A guarded probe is a short utterance. Other non-field
-                    # decisions in this path are silent safety gates.
-                    fallback = 'brush_off' if result.intent == 'probe' else 'silence'
-                    self.field.spend(self.field.last_action or fallback)
-            finally:
-                m.scratch = 0
-            if result.allow_speech and obs.channel != 'feedback':
-                s.pending = token_hex(16), nodes
-            m.check()
-            return replace(result, trust_level=s.contact if s.contact is not None else s.trust,
-                           delta_reason=self.field.delta_reason,
-                           prev_delta=self.field.prev_delta)
+        self.speaker_tactics.tick()
+        self.reconfig_cost = 0.
+        self.field.tick(self.last_controls.plasticity_rate if self.self_regulation.enabled else 0.)
+        self.last_controls = Controls()
+        if not self.field.frozen:
+            self.self_regulation.tick()
+        self.lexicon.tick()
+        if not self.field.frozen:
+            self.habits.tick()
+        if s is None:
+            if not m.room(3):
+                return impulse('SILENCE','none',0.,['capacity'])
+            s = m.speakers[sid] = Speaker()
+        if obs.channel != 'feedback':
+            facts = obs.features
+            if signal is not None:
+                facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens')}
+                if not facts:
+                    facts = {k:obs.features[k] for k in AXES}
+                self.field.energy = min(1., self.energy + self.field.regen)
+            nodes = m.project(sid, contextual_features(facts))
+        # One outstanding action per speaker. Any new turn supersedes it.
+        s.pending = None
+        m.clock += 1
+        m.scratch = 1
+        m.check()
+        try:
+            dialogue = signal is not None and not isinstance(obs.features, ChannelState)
+            if obs.benefit is None and not isinstance(obs.features, ChannelState):
+                self.idle.pressure = 0.
+            if dialogue:
+                self._switch(sid)
+            if signal:
+                s.channel_only = not dialogue
+            elif legacy.is_world_id(sid):
+                s.channel_only = True
+            result = self._turn(obs,s,nodes,signal,tokens)
+            if self.idle.waiting == sid and (s.locked or s.cold or s.channel_only):
+                self.idle.waiting, self.idle.age = None, 0
+            if dialogue:
+                s.last_signal = signal
+                if s.pending_turn:
+                    s.last_risk = s.pending_turn.risk
+                    s.echo = salient(self.lexicon.entries, tokens, 'engage', self.field.assoc_band)
+            if dialogue and s.pending_turn:
+                s.pending_turn = replace(s.pending_turn, baseline=Baseline(
+                    self.energy, s.trust, self.field.assoc_score,
+                    self.field.profile_value(signal, sid)))
+            if signal is not None:
+                self.idle.previous_energy = None
+                # A guarded probe is a short utterance. Other non-field
+                # decisions in this path are silent safety gates.
+                fallback = 'brush_off' if result.intent == 'probe' else 'silence'
+                self.field.spend(self.field.last_action or fallback)
+        finally:
+            m.scratch = 0
+        if result.allow_speech and obs.channel != 'feedback':
+            s.pending = {token_hex(16): nodes}
+        m.check()
+        return replace(result, trust_level=s.contact if s.contact is not None else s.trust,
+                       delta_reason=self.field.delta_reason,
+                       prev_delta=self.field.prev_delta)
 
-    def _credit(self, speaker):
+    def _credit(self, sid, speaker):
         trace = speaker.pending_turn
+        if not speaker.channel_only:
+            self.speaker_tactics.settle(sid, trace.action, self.field.prev_delta)
         self.lexicon.settle(trace.tokens, self.field.prev_delta)
         if not self.field.frozen:
             self.habits.settle(trace.habits, self.field.prev_delta)
@@ -202,14 +267,15 @@ class SocialCore:
         speaker.pending_turn = None
 
     def _switch(self, sid):
-        previous = self.memory.speakers.get(self._last_dialogue)
+        previous_id = self._last_dialogue
+        previous = self.memory.speakers.get(previous_id)
         self._last_dialogue = sid
         if not previous or previous is self.memory.speakers[sid]:
             return
         trace = previous.pending_turn
         if trace and trace.baseline and trace.action != 'engage':
             self.field.settle_signal(trace, None, 0., None, switched=True)
-            self._credit(previous)
+            self._credit(previous_id, previous)
             previous.pending = None
 
     @staticmethod
@@ -294,9 +360,13 @@ class SocialCore:
                 self.field.settle(trace, h, s.surprise, None if query else b,
                                   signature=signature, safe=bool(active) and h < .15 and b > .55)
             if s.pending_turn:
-                self._credit(s)
+                self._credit(sid, s)
         self.field.assoc_score = self.lexicon.score(tokens)
         self.field.assoc_band = assoc_band(self.field.assoc_score)
+        if query and self.idle.waiting == sid and not isinstance(o.features, ChannelState):
+            profile = self.field.profile_value(signal, sid) if signal else 0.
+            net = idle.answer_return(s, signal, h, self.field.assoc_score, profile, prior_trust)
+            self._close_initiative(net, 'payoff' if net > 0 else 'drain')
         # Keep V19 trust for all physical outcomes, quarantine and cold return.
         # Contact distance can affect voluntary choices only.
         trial = None
@@ -358,8 +428,10 @@ class SocialCore:
         if not active and signal is None:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
         if signal is not None:
-            s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, tokens=tokens, sid=sid,
-                                                      controls=controls, distance=distance)
+            votes = None if s.channel_only else self.speaker_tactics.votes(sid)
+            s.pending_turn = self.field.choose_signal(
+                signal, s.trust, h, s.surprise, tokens=tokens, sid=sid,
+                controls=controls, distance=distance, tactics=votes)
             s.pending_turn = replace(s.pending_turn, trial=trial)
             action = s.pending_turn.action
             if action == 'silence':

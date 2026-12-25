@@ -222,7 +222,7 @@ class PlasticField:
         self.skipped += int(action in ('silence', 'brush_off'))
         self.energy_sum += self.energy
 
-    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None, controls=Controls(), distance=0.):
+    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None, controls=Controls(), distance=0., tactics=None):
         parts = projections(signal, self.energy, trust)
         votes = {}
         candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
@@ -274,6 +274,10 @@ class PlasticField:
                     score -= 2 * controls.stress_shift
                 elif action != 'engage':
                     score += controls.stress_shift / (1 + (p.heat if p else 0.))
+            # Generalize across situations for this speaker only. An exact
+            # personal weight already includes the same observed returns.
+            if tactics and not protected and (not tokens or p is None):
+                score += tactics.get(action, 0.)
             votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
         action = max(votes, key=lambda a: votes[a][0])
         _, keys, initial, self.last_zone = votes[action]

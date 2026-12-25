@@ -1,0 +1,58 @@
+{
+  "profiles": {
+    "A": {
+      "events": [
+        {
+          "tick": 3,
+          "action": "initiate",
+          "target_id": "X",
+          "text": "Ладно, продолжим?",
+          "prev_delta": null,
+          "delta_reason": "neutral"
+        },
+        {
+          "tick": 6,
+          "action": "silence",
+          "target_id": "X",
+          "text": "",
+          "prev_delta": -0.12,
+          "delta_reason": "ignored"
+        },
+        {
+          "tick": 13,
+          "action": "initiate",
+          "target_id": "Y",
+          "text": "Ну, можно тебя спросить?",
+          "prev_delta": null,
+          "delta_reason": "neutral"
+        }
+      ],
+      "energy": 0.9600000000000001,
+      "stress": "calm"
+    },
+    "B": {
+      "events": [],
+      "energy": 1.0,
+      "stress": "calm"
+    }
+  },
+  "last60": {
+    "Угодник": {
+      "brush_off": 36,
+      "engage": 24
+    },
+    "Партнёр": {
+      "engage": 60
+    }
+  },
+  "votes": {
+    "Угодник": {
+      "engage": -0.008,
+      "pushback": 6.467840643390166e-05,
+      "brush_off": 0.010353054818157395
+    },
+    "Партнёр": {
+      "engage": 0.02
+    }
+  }
+}

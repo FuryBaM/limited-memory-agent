@@ -13,19 +13,20 @@ from .contracts import identity, unit
 from .field import ACTIVE_LIMIT, DEFAULT_REGEN, EFFORT, TOTAL_LIMIT, Parameter
 from .memory import Speaker, projection
 
-from . import legacy, regulation
-from .signals import valid_context
+from . import legacy, regulation, tactics, idle
+from .signals import valid_context, VALUES
 from .lexicon import Association, CAPACITY, BANDS, valid_token
 from .habits import LIMIT, Habit, valid_key
 
 VERSION = 18
+CONTACT_FIELDS = {'channel_only', 'echo', 'last_signal', 'last_risk'}
 
 
 def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def save(m, field, path, lexicon, habits, regulator):
+def save(m, field, path, lexicon, habits, regulator, personal, silence):
     path = Path(path)
     def layer(table):
         # Preserve insertion order for ties during eviction.
@@ -35,7 +36,7 @@ def save(m, field, path, lexicon, habits, regulator):
     data = dict(version=VERSION, limit=m.limit, clock=m.clock, peak=m.peak,
                 seeds=[[*node, c.benefit, c.harm] for node, c in m.priors.items()],
                 speakers={sid: {f.name: getattr(s, f.name) for f in fields(Speaker)
-                                if f.name not in ('pending', 'pending_turn', 'recent_replies', 'contact')} for sid, s in m.speakers.items()},
+                                if f.name not in CONTACT_FIELDS and f.name not in ('pending', 'pending_turn', 'recent_replies', 'contact')} for sid, s in m.speakers.items()},
                 fast=layer(m.fast), archive=layer(m.archive))
     data['field'] = dict(seed=field.seed, frozen=field.frozen, plastic_frozen=field.plastic_frozen, parameters=[
         [context, action, asdict(param)]
@@ -61,7 +62,7 @@ def save(m, field, path, lexicon, habits, regulator):
         else:
             data['version'] = 16
     # Version the independent extension without renumbering memory/field formats.
-    if regulator or regulator.changes or not regulator.enabled:
+    if regulator or regulator.changes or regulator.streak or not regulator.enabled:
         data['self_regulation'] = dict(
             version=20, enabled=regulator.enabled, streak=regulator.streak,
             changes=regulator.changes,
@@ -69,6 +70,10 @@ def save(m, field, path, lexicon, habits, regulator):
         for sid, speaker in m.speakers.items():
             if speaker.contact is not None:
                 data['speakers'][sid]['contact'] = speaker.contact
+    data['speaker_tactics'] = [[sid, action, asdict(s)] for (sid, action), s in personal.slots.items()]
+    data['idle'] = asdict(silence)
+    for sid, s in m.speakers.items():
+        data['speakers'][sid].update({k: getattr(s, k) for k in CONTACT_FIELDS})
     data['checksum'] = sha256(encode(data)).hexdigest()
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
@@ -114,6 +119,10 @@ def restore(cls, data):
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if 'idle' in data or 'speaker_tactics' in data:
+        extra.update(('idle', 'speaker_tactics'))
+        require(type(data['speaker_tactics']) is list and len(data['speaker_tactics']) <= tactics.LIMIT)
+        require(type(data['idle']) is dict and set(data['idle']) == {f.name for f in fields(idle.IdleState)})
     if 'self_regulation' in data:
         extra.add('self_regulation')
         block = data['self_regulation']
@@ -157,6 +166,8 @@ def restore(cls, data):
     for sid, state in data['speakers'].items():
         identity(sid)
         excluded = {'pending', 'pending_turn', 'recent_replies'}
+        if 'idle' not in data:
+            excluded.update(CONTACT_FIELDS)
         if 'self_regulation' not in data or 'contact' not in state:
             excluded.add('contact')
         else:
@@ -165,6 +176,16 @@ def restore(cls, data):
             excluded.add('last_context')
         require(type(state) is dict and set(state) == {f.name for f in fields(Speaker)} - excluded)
         s = Speaker(**state)
+        if 'idle' not in data:
+            # V16–20 simulator used the reserved ch_N namespace.
+            s.channel_only = legacy.is_world_id(sid) or bool(re.fullmatch(r'ch_[0-9]+', sid) and not s.streak)
+        require(type(s.channel_only) is bool)
+        require(s.echo is None or (valid_token(s.echo) and s.echo.isalpha() and len(s.echo) <= 32))
+        unit(s.last_risk)
+        if s.last_signal is not None:
+            require(type(s.last_signal) is list and len(s.last_signal) == 4 and
+                    all(v in choices for v,choices in zip(s.last_signal, VALUES)))
+            s.last_signal = tuple(s.last_signal)
         require(s.last_context is None or re.fullmatch('[0-9a-f]{32}', s.last_context))
         for x in (s.trust, s.harm, s.benefit, s.fast_error, s.archive_error, s.surprise):
             unit(x)
@@ -190,8 +211,10 @@ def restore(cls, data):
             table[sid, node(name, value)] = c
         require(len(table) == len(data[key]))
     m.check()
+    if 'idle' in data:
+        restore_idle(core, data)
     if version >= 13:
-        restore_field(core.field, data['field'], version)
+        restore_field(core.field, data['field'], version, core.idle.previous_energy)
         require(core.field.encounters <= m.clock)
     if version >= 17:
         for token, state in data['assoc']:
@@ -239,7 +262,34 @@ def restore_regulation(regulator, block, clock):
         regulator._slots[key] = slot
 
 
-def restore_field(field, data, version):
+def restore_idle(core, data):
+    state = idle.IdleState(**data['idle'])
+    integer(state.ticks)
+    integer(state.cooldown, 0, idle.COOLDOWN)
+    integer(state.age, 0, idle.TIMEOUT - 1)
+    unit(state.pressure)
+    if state.previous_energy is not None:
+        unit(state.previous_energy)
+        require(state.ticks > 0)
+    if state.waiting is not None:
+        owner = core.memory.speakers[state.waiting]
+        require(not owner.channel_only and not owner.locked and not owner.cold)
+        require(state.cooldown == idle.COOLDOWN - state.age and state.pressure == 0.)
+    else:
+        require(state.age == 0)
+    for sid, action, row in data['speaker_tactics']:
+        key = sid, action
+        require(sid in core.memory.speakers and action in tactics.ACTIONS and key not in core.speaker_tactics.slots)
+        require(type(row) is dict and set(row) == {'heat','observations','expected_delta'})
+        slot = tactics.Tactic(**row)
+        integer(slot.observations, 1, state.ticks + core.memory.clock)
+        require(type(slot.heat) in (float,int) and 0 <= slot.heat <= 20)
+        require(type(slot.expected_delta) in (float,int) and -4 <= slot.expected_delta <= 4)
+        core.speaker_tactics._slots[key] = slot
+    core.idle = state
+
+
+def restore_field(field, data, version, previous_energy=None):
     keys = {'seed', 'frozen', 'plastic_frozen', 'parameters'}
     if version >= 15:
         keys.add('pruned')
@@ -254,7 +304,8 @@ def restore_field(field, data, version):
         require(type(data['energy_sum']) in (int, float) and
                 0 <= data['energy_sum'] <= data['encounters'])
         if data['encounters']:
-            require(data['energy'] <= data['energy_sum'] <= data['encounters'] - 1 + data['energy'])
+            last = data['energy'] if previous_energy is None else previous_energy
+            require(last <= data['energy_sum'] <= data['encounters'] - 1 + last)
         for name in ('energy', 'regen', 'encounters', 'skipped', 'energy_sum'):
             setattr(field, name, data[name])
     if version >= 15:

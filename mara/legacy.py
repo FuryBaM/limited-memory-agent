@@ -31,3 +31,7 @@ def report(field):
     dominant = tuple(d for d, work, skip in scores if work == best and work > skip)
     return SelfReport(dominant, tuple(rejected), len(field.active), len(field.plastic),
                       field.pruned, tuple(scores))
+
+
+def is_world_id(sid):
+    return sid.startswith('world/') and sid[6:] in DOMAINS

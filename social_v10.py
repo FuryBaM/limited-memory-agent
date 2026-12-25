@@ -1,4 +1,4 @@
-"""V20 local chat and legacy V10 evaluation fixtures."""
+"""V21 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.regulation import AXES as REGULATORS
 from mara.adapter import InputAdapter, StructuralInputAdapter
@@ -41,15 +41,70 @@ def grow_session(path, steps, seed):
     print(render_self_report(report))
 
 
-def chat(state=None, adapter: InputAdapter | None = None):
+def chat_line(core, sid, idle_sec, buffer):
+    if not idle_sec:
+        return input(f'{sid}> ')
+    import os
+    import select
+    import sys
+    fd = sys.stdin.fileno()
+    print(f'{sid}> ', end='', flush=True)
+    while b'\n' not in buffer:
+        ready, _, _ = select.select([fd], [], [], idle_sec)
+        if not ready:
+            if not buffer and show_idle(core, core.tick_idle()):
+                print(f'{sid}> ', end='', flush=True)
+            continue
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            if not buffer:
+                raise EOFError
+            buffer.extend(b'\n')
+        else:
+            buffer.extend(chunk)
+    end = buffer.index(b'\n')
+    line = buffer[:end].decode(sys.stdin.encoding or 'utf-8', errors='replace')
+    del buffer[:end+1]
+    return line
+
+
+def show_idle(core, event, manual=False):
+    if event.target_id is None and not manual:
+        return False
+    delta = '-' if event.prev_delta is None else f'{event.prev_delta:+.2f}'
+    print(f'\n[стенд] idle={core.idle.ticks} energy={core.energy:.3f} '
+          f'stress={core.self_regulation.stress} pressure={core.idle.pressure:.2f} '
+          f'cooldown={core.idle.cooldown} action={event.action} '
+          f'target={event.target_id or "-"} prev_delta={delta}({event.delta_reason})')
+    if event.text:
+        print(f'Мара → {event.target_id}: {event.text}', flush=True)
+    return True
+
+
+def show_people(core):
+    rows = {}
+    for (sid, action), slot in core.speaker_tactics.slots.items():
+        rows.setdefault(sid, []).append((action, slot))
+    print(f'Тактики {len(core.speaker_tactics)}/64')
+    for sid in sorted(rows, key=lambda k: -sum(s.heat for _, s in rows[k]))[:10]:
+        ranked = sorted(rows[sid], key=lambda pair: -pair[1].expected_delta)
+        for label, (action, s) in zip(('лучшее', 'худшее'), (ranked[0], ranked[-1])):
+            print(f'  {sid} | {label} {action} expected_delta={s.expected_delta:+.3f} '
+                  f'heat={s.heat:.2f} n={s.observations}')
+            if len(ranked) == 1:
+                break
+
+
+def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0.):
+    buffer = bytearray()
     path = Path(state) if state else None
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /люди   /тишина [n]   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
-            cmd = input(f'{sid}> ').strip()
+            cmd = chat_line(core, sid, idle_sec, buffer).strip()
             if cmd == '/выход':
                 break
             if not cmd:
@@ -60,6 +115,21 @@ def chat(state=None, adapter: InputAdapter | None = None):
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd == '/люди':
+                show_people(core)
+                continue
+            if cmd.split()[0] == '/тишина':
+                try:
+                    args = cmd.split()
+                    n = int(args[1]) if len(args) > 1 else 1
+                    if len(args) > 2 or n < 1:
+                        raise ValueError
+                except ValueError:
+                    print('[стенд] /тишина [положительное целое число]')
+                    continue
+                for i in range(n):
+                    show_idle(core, core.tick_idle(), manual=i == n-1)
                 continue
             if cmd == '/я':
                 reg = core.self_regulation
@@ -146,7 +216,10 @@ if __name__=='__main__':
     mode.add_argument('--grow', type=int, metavar='N', help='Число шагов в мире')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--state', type=Path)
+    parser.add_argument('--idle-sec', type=float, default=0., help='Интервал тишины в секундах, 0 отключает таймер')
     args = parser.parse_args()
+    if not 0 <= args.idle_sec < float('inf'):
+        parser.error('--idle-sec требует конечное неотрицательное число')
     if args.grow is not None:
         if not args.state:
             parser.error('--grow требует --state для сохранения результата')
@@ -157,6 +230,6 @@ if __name__=='__main__':
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
     elif args.chat:
-        chat(args.state)
+        chat(args.state, idle_sec=args.idle_sec)
     else:
         parser.print_help()
