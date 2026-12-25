@@ -8,7 +8,7 @@ from unittest.mock import patch
 from eval_v14 import (CONTINUE, ESCALATE, REQUEST, SEEDS, SHORT, experiment,
                       phase, successful)
 from mara import SocialCore
-from mara.adapter import StructuralInputAdapter
+from mara.adapter import LegacyStructuralInputAdapter as StructuralInputAdapter
 from mara.field import EFFORT, digest
 from mara.snapshot import encode
 

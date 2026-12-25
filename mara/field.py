@@ -4,20 +4,20 @@ from hashlib import blake2s
 import json
 from types import MappingProxyType
 
-from .contracts import DOMAINS, SelfReport
+from .legacy import domain_key  # V15 import compatibility
+from .signals import projections
+from .contracts import SelfReport, unit
 
 EFFORT = MappingProxyType(dict(engage=.16, pushback=.05, brush_off=.05, refuse=.10, silence=0.))
 ACTIVE_LIMIT = 800
 TOTAL_LIMIT = 1000
+DEFAULT_REGEN = .041
+REST = .018
 
 
 def digest(*values):
     payload = json.dumps(values, sort_keys=True, separators=(',', ':')).encode()
     return blake2s(payload, digest_size=16).hexdigest()
-
-
-def domain_key(domain):
-    return digest('domain', domain)
 
 
 @dataclass(slots=True)
@@ -34,6 +34,7 @@ class Trace:
     action: str
     risk: float
     surprise: float
+    recovery: float = 0.
 
     @property
     def signature(self):
@@ -45,7 +46,7 @@ class Trace:
 
 
 class PlasticField:
-    def __init__(self, seed=0, frozen=False):
+    def __init__(self, seed=0, frozen=False, regen=DEFAULT_REGEN):
         if type(seed) is not int or not 0 <= seed < 2**63 or type(frozen) is not bool:
             raise ValueError('invalid field configuration')
         self.seed = seed
@@ -53,6 +54,11 @@ class PlasticField:
         self.plastic_frozen = False
         self._zones = {'active': {}, 'plastic': {}}
         self.pruned = 0
+        self.energy = 1.
+        self.encounters = self.skipped = 0
+        self.energy_sum = 0.
+        unit(regen)
+        self.regen = regen
         self.last_action = self.last_zone = self.prev_delta = None
 
     @property
@@ -68,7 +74,7 @@ class PlasticField:
         return TOTAL_LIMIT - len(self._zones['active'])
 
     def diagnostics(self):
-        return dict(active=len(self.active), plastic=len(self.plastic), pruned=self.pruned,
+        return dict(energy=self.energy, active=len(self.active), plastic=len(self.plastic), pruned=self.pruned,
                     plastic_capacity=self.plastic_capacity, prev_delta=self.prev_delta,
                     action=self.last_action, zone=self.last_zone)
 
@@ -116,12 +122,12 @@ class PlasticField:
     def _get(self, key):
         return self._zones['active'].get(key) or self._zones['plastic'].get(key)
 
-    def choose(self, contexts, default, risk, surprise, domain=None):
+    def choose(self, contexts, default, risk, surprise, shared_key=None):
         """Blend personal and situation-specific votes. Grow only the winner."""
         votes = {}
         shares = (.75, .25)
-        if domain in DOMAINS:
-            contexts = (*contexts, domain_key(domain))
+        if shared_key is not None:
+            contexts = (*contexts, shared_key)
             shares = (.15, .05, .80)
         for action, cost in EFFORT.items():
             if default == 'refuse' and action == 'engage':
@@ -193,23 +199,94 @@ class PlasticField:
         expected = min(1., max(0., (shared.weight + trace.effort_cost) / .5))
         return abs(expected - float(signature != trace.signature))
 
-    def report(self):
-        """Only shared domain coordinates are attributable across identities."""
-        def strength(key, actions):
-            return sum(p.heat * max(0., p.weight) for action in actions
-                       if (p := self.active.get((key, action))) is not None)
+    def spend(self, action):
+        if EFFORT[action] > self.energy:
+            raise ValueError('insufficient energy')
+        self.energy -= EFFORT[action]
+        if action == 'silence':
+            self.energy = min(1., self.energy + REST)
+        self.encounters += 1
+        self.skipped += int(action in ('silence', 'brush_off'))
+        self.energy_sum += self.energy
 
-        scores, rejected = [], []
-        for domain in DOMAINS:
-            key = domain_key(domain)
-            work = strength(key, ('engage', 'refuse'))
-            skip = strength(key, ('brush_off', 'silence'))
-            engage = self._get((key, 'engage'))
-            if work or skip or engage:
-                scores.append((domain, work, skip))
-            if skip > work or (not work and engage and engage.weight < 0):
-                rejected.append(domain)
-        best = max((work for _, work, skip in scores if work > skip), default=0.)
-        dominant = tuple(d for d, work, skip in scores if work == best and work > skip)
-        return SelfReport(dominant, tuple(rejected), len(self.active), len(self.plastic),
-                          self.pruned, tuple(scores))
+    def choose_signal(self, signal, trust, risk, surprise, protected=False):
+        parts = projections(signal, self.energy, trust)
+        votes = {}
+        candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
+        if protected:
+            candidates = (('refuse', .38),)
+        for action, initial in candidates:
+            cost = EFFORT[action]
+            if cost > self.energy:
+                continue
+            votes_by_zone = {'plastic': 0., 'active': 0.}
+            keys = []
+            for context, share in parts:
+                key = context, action
+                keys.append(key)
+                p = self._get(key)
+                if p:
+                    # Unused estimates gradually become worth retesting.
+                    bonus = .55 * p.age / (p.age + 110) / (1 + p.heat)
+                    votes_by_zone[p.zone] += share * (p.weight + bonus)
+                else:
+                    votes_by_zone['plastic'] += share * initial
+            # Scarcity raises the opportunity cost of acting now.
+            score = sum(votes_by_zone.values()) - cost * 2.5 * (1 - self.energy)
+            votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
+        action = max(votes, key=lambda a: votes[a][0])
+        _, keys, initial, self.last_zone = votes[action]
+        self.last_action = action
+        if not self.frozen and not self.plastic_frozen:
+            self._grow(keys, initial)
+        recovery = min(1. - self.energy, REST + self.regen) if action == 'silence' else 0.
+        return Trace(keys, action, risk, surprise, recovery)
+
+    def settle_signal(self, trace, signal, risk, benefit):
+        # Measure movement on the same input stream before selecting the next action.
+        if benefit is not None:
+            change = benefit - risk
+        else:
+            change = .7 * (signal != trace.signature) + trace.risk - risk
+        if trace.action == 'silence' and benefit is None:
+            change = trace.recovery
+        net = self.prev_delta = change - trace.effort_cost
+        if self.frozen:
+            return
+        for key in trace.keys:
+            p = self._get(key)
+            if p is None or (p.zone == 'plastic' and self.plastic_frozen):
+                continue
+            p.age = 0
+            p.weight += .23 * (net - p.weight)
+            if net > 0:
+                p.heat = min(12., p.heat + min(1., .55 + net))
+            else:
+                p.heat *= .72
+            if p.zone == 'plastic' and p.heat >= 2.2 and p.weight > 0:
+                self._promote(key, p)
+
+    def report(self):
+        if not self.encounters:
+            from .legacy import report
+            return report(self)
+        return self._signal_report()
+
+    def _signal_report(self):
+        totals = {}
+        for (context, action), param in self.active.items():
+            if action == 'pushback' or not isinstance(context, tuple) or '*' in context:
+                continue
+            scores = totals.setdefault(context[:4], [0., 0.])
+            group = int(action in ('silence', 'brush_off'))
+            scores[group] += param.heat * max(0., param.weight)
+
+        def ranked(index):
+            ordered = sorted(totals, key=lambda k: (-totals[k][index], k))
+            return tuple(k for k in ordered if totals[k][index] > totals[k][1-index])
+
+        return SelfReport((), (), len(self.active), len(self.plastic), self.pruned,
+                          engaged_profile=ranked(0), dropped_profile=ranked(1),
+                          selectivity_ratio=self.skipped / self.encounters,
+                          avg_energy=self.energy_sum / self.encounters,
+                          encounters=self.encounters)

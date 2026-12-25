@@ -4,10 +4,11 @@ from threading import RLock
 
 from .context import contextual_features
 from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, identity
-from .field import PlasticField, digest
+from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
-from . import snapshot
+from . import legacy, snapshot
+from .signals import AXES, read_signal
 
 
 def impulse(mode,intent,trust,reasons,changes=()):
@@ -17,10 +18,14 @@ def impulse(mode,intent,trust,reasons,changes=()):
 
 
 class SocialCore:
-    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False):
-        self.field = PlasticField(seed, frozen)
+    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN):
+        self.field = PlasticField(seed, frozen, regen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
         self._lock = RLock()
+
+    @property
+    def energy(self):
+        return self.field.energy
 
     def build_self_report(self) -> SelfReport:
         with self._lock:
@@ -73,6 +78,7 @@ class SocialCore:
         obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
         if not isinstance(obs,ObservationInput):
             raise TypeError('expected ObservationInput')
+        signal = read_signal(obs.features) if obs.benefit is None else None
         sid = obs.speaker_id
         with self._lock:
             m = self.memory
@@ -87,14 +93,25 @@ class SocialCore:
             if obs.channel == 'feedback':
                 nodes = s.pending[1]
             else:
-                nodes = m.project(sid, contextual_features(obs.features))
+                facts = obs.features
+                if signal is not None:
+                    facts = {k:v for k,v in facts.items() if k not in AXES and k != 'domain'}
+                    if not facts:
+                        facts = {k:obs.features[k] for k in AXES}
+                    self.field.energy = min(1., self.energy + self.field.regen)
+                nodes = m.project(sid, contextual_features(facts))
             # One outstanding action per speaker. Any new turn supersedes it.
             s.pending = None
             m.clock += 1
             m.scratch = 1
             m.check()
             try:
-                result = self._turn(obs,s,nodes)
+                result = self._turn(obs,s,nodes,signal)
+                if signal is not None:
+                    # A guarded probe is a short utterance. Other non-field
+                    # decisions in this path are silent safety gates.
+                    fallback = 'brush_off' if result.intent == 'probe' else 'silence'
+                    self.field.spend(self.field.last_action or fallback)
             finally:
                 m.scratch = 0
             if result.allow_speech and obs.channel != 'feedback':
@@ -109,7 +126,7 @@ class SocialCore:
                      if type(obs.features.get(k)) in (str, bool)}
         return digest(obs.speaker_id, sorted(nodes), structure)
 
-    def _turn(self,o,s,nodes):
+    def _turn(self,o,s,nodes,signal):
         m,sid = self.memory,o.speaker_id
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
         reasons = [f'{name}={v}' for (name,v),_ in active]
@@ -136,14 +153,18 @@ class SocialCore:
             s.surprise += .35*(max(ef,ea)-s.surprise)
             s.harm += .24*(h-s.harm)
             s.benefit += .24*(b-s.benefit)
-        signature = self._signature(o, nodes) if query else None
+        signature = self._signature(o, nodes) if query and signal is None else None
         if s.pending_turn is not None:
-            if query:
-                mismatch = self.field.transition_error(s.pending_turn, signature)
-                if mismatch is not None:
-                    s.surprise += .35 * (mismatch - s.surprise)
-            self.field.settle(s.pending_turn, h, s.surprise, None if query else b,
-                              signature=signature, safe=bool(active) and h < .15 and b > .55)
+            if isinstance(s.pending_turn.signature, tuple):
+                if signal is not None or not query:
+                    self.field.settle_signal(s.pending_turn, signal, h, None if query else b)
+            else:
+                if query:
+                    mismatch = self.field.transition_error(s.pending_turn, signature)
+                    if mismatch is not None:
+                        s.surprise += .35 * (mismatch - s.surprise)
+                self.field.settle(s.pending_turn, h, s.surprise, None if query else b,
+                                  signature=signature, safe=bool(active) and h < .15 and b > .55)
             s.pending_turn = None
         if s.locked:
             return impulse('QUARANTINE','none',s.trust,['session.locked'],['new_session'])
@@ -184,13 +205,18 @@ class SocialCore:
         if o.channel == 'feedback':
             return impulse('SILENCE', 'none', s.trust, ['feedback'])
         if s.cold:
-            if safe and s.streak>=3 and s.trust>=.4:
+            if safe and s.streak>=3 and s.trust>=.4 and (signal is None or self.energy>=EFFORT['brush_off']):
                 return impulse('PROBE','probe',s.trust,['cold','safe_streak'],['safe_streak>=6'])
             return impulse('SILENCE','none',s.trust,['cold'],['predictable_safe_contact'])
         if supported>.70 and risk>.60:
             causes = [f'{name}={v}' for (name,v),c in active
                       if any(cell and cell.n >= 6 and cell.harm > .70
                              for cell in (c, m.priors.get((name,v))))]
+            if signal is not None:
+                if self.energy < EFFORT['refuse']:
+                    return impulse('SILENCE', 'none', s.trust, ['energy'])
+                s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, protected=True)
+                return impulse('ACT', 'refuse', s.trust, causes+['harm'], ['lower_predicted_harm'])
             return self._choose(s, signature, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
         # Lack of benefit alone must not block a low-risk trial: a different
         # action can still work. Keep the V12 gates for trust and genuine danger.
@@ -198,8 +224,14 @@ class SocialCore:
         if s.trust<.70 or (low_utility and (not query or risk>=.15)) or (not query and s.harm>.28):
             return impulse('SILENCE','none',s.trust,reasons+['risk','trust'],
                            ['predictable_safe_contact','lower_predicted_harm'])
-        if not active:
+        if not active and signal is None:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
+        if signal is not None:
+            s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise)
+            action = s.pending_turn.action
+            if action == 'silence':
+                return impulse('SILENCE', 'none', s.trust, reasons)
+            return impulse('ACT', 'reply' if action == 'engage' else action, s.trust, reasons)
         return self._choose(s, signature, 'engage', h, reasons, domain=o.features.get('domain'))
 
     def _choose(self, s, base, default, risk, reasons, changes=(), domain=None):
@@ -208,7 +240,7 @@ class SocialCore:
             return impulse('ACT', intent, s.trust, reasons, changes)
         detail = digest(base, int(s.trust*3), int(s.surprise*3), base == s.last_context)
         s.last_context = base
-        s.pending_turn = self.field.choose((base, detail), default, risk, s.surprise, domain)
+        s.pending_turn = self.field.choose((base, detail), default, risk, s.surprise, legacy.shared_key(domain))
         action = s.pending_turn.action
         if action == 'silence':
             return impulse('SILENCE', 'none', s.trust, reasons)

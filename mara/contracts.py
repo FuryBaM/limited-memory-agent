@@ -85,3 +85,8 @@ class SelfReport:
     pruned_count: int
     # Immutable (domain, active involvement, active disengagement) rows.
     scores: tuple[tuple[str, float, float], ...] = ()
+    engaged_profile: tuple[tuple[str, ...], ...] = ()
+    dropped_profile: tuple[tuple[str, ...], ...] = ()
+    selectivity_ratio: float = 0.
+    avg_energy: float = 1.
+    encounters: int = 0

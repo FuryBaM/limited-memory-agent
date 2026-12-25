@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from mara import SocialCore, respond
-from mara.adapter import StructuralInputAdapter
+from mara.adapter import LegacyStructuralInputAdapter as StructuralInputAdapter
 
 
 EXAMPLES = [

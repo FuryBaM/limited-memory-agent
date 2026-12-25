@@ -2,9 +2,10 @@
 import re
 from typing import Any, Protocol
 
+from .legacy_input import LegacyStructuralInputAdapter
 from .structure import StructuralInputAdapter
 
-__all__ = ["InputAdapter", "StructuralInputAdapter", "StubTextAdapter"]
+__all__ = ["InputAdapter", "LegacyStructuralInputAdapter", "StructuralInputAdapter", "StubTextAdapter"]
 
 
 class InputAdapter(Protocol):

@@ -10,10 +10,13 @@ from tempfile import NamedTemporaryFile
 from dual_v9 import Cell
 from .broca import VOCAB
 from .contracts import identity, unit
-from .field import ACTIVE_LIMIT, EFFORT, TOTAL_LIMIT, Parameter
+from .field import ACTIVE_LIMIT, DEFAULT_REGEN, EFFORT, TOTAL_LIMIT, Parameter
 from .memory import Speaker, projection
 
-VERSION = 15
+from . import legacy
+from .signals import valid_context
+
+VERSION = 16
 
 
 def encode(data):
@@ -36,7 +39,11 @@ def save(m, field, path):
         for table in (field.active, field.plastic)
         for (context, action), param in table.items()])
     # Keep writing the compatible V14 representation if no new metadata is needed.
-    if field.pruned or field.report().scores:
+    if field.encounters or field.energy != 1. or field.regen != DEFAULT_REGEN:
+        data['field'].update(pruned=field.pruned, energy=field.energy, regen=field.regen,
+                             encounters=field.encounters, skipped=field.skipped, energy_sum=field.energy_sum)
+    elif field.pruned or legacy.report(field).scores:
+        data['version'] = 15
         data['field']['pruned'] = field.pruned
     else:
         data['version'] = 14
@@ -143,6 +150,7 @@ def restore(cls, data):
     m.check()
     if version >= 13:
         restore_field(core.field, data['field'], version)
+        require(core.field.encounters <= m.clock)
     return core
 
 
@@ -150,7 +158,20 @@ def restore_field(field, data, version):
     keys = {'seed', 'frozen', 'plastic_frozen', 'parameters'}
     if version >= 15:
         keys.add('pruned')
+    if version >= 16:
+        keys.update(('energy', 'regen', 'encounters', 'skipped', 'energy_sum'))
     require(type(data) is dict and set(data) == keys)
+    if version >= 16:
+        unit(data['energy'])
+        unit(data['regen'])
+        integer(data['encounters'])
+        integer(data['skipped'], 0, data['encounters'])
+        require(type(data['energy_sum']) in (int, float) and
+                0 <= data['energy_sum'] <= data['encounters'])
+        if data['encounters']:
+            require(data['energy'] <= data['energy_sum'] <= data['encounters'] - 1 + data['energy'])
+        for name in ('energy', 'regen', 'encounters', 'skipped', 'energy_sum'):
+            setattr(field, name, data[name])
     if version >= 15:
         integer(data['pruned'])
         field.pruned = data['pruned']
@@ -164,7 +185,12 @@ def restore_field(field, data, version):
     for row in rows:
         require(type(row) is list and len(row) == 3)
         context, action, state = row
-        require(re.fullmatch('[0-9a-f]{32}', context) and action in EFFORT)
+        require(action in EFFORT)
+        if version >= 16 and type(context) is list:
+            require(valid_context(context))
+            context = tuple(context)
+        else:
+            require(re.fullmatch('[0-9a-f]{32}', context))
         require(type(state) is dict and set(state) == {'weight', 'heat', 'zone', 'age'})
         p = Parameter(**state)
         integer(p.age)

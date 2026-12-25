@@ -1,95 +1,84 @@
-"""Local task streams. Each stream exposes its next observation on its next visit."""
+"""Anonymous quantized observations. The process parameters never enter an observation."""
 from collections import Counter
 from random import Random
 
-from .contracts import DOMAINS, ObservationInput, unit
-from .field import EFFORT
+from .contracts import ObservationInput, unit
+from .signals import AXES
+from .world_v15 import WorldEnv, grow  # V15 API
 
 
-class WorldEnv:
-    """A shuffled round contains exactly one visit to each independent process."""
-
+class EmergentWorldEnv:
     def __init__(self, seed=0, profile=None):
-        self._rng = Random(seed)
-        profile = {} if profile is None else profile
-        adjustable = tuple(d for d in DOMAINS if d != 'noise')
-        if not isinstance(profile, dict) or set(profile) - set(adjustable):
-            raise ValueError('unknown world profile')
-        self._rates = {}
-        for domain in adjustable:
-            rate = profile.get(domain, self._rng.uniform(.68, .99))
-            unit(rate)
-            self._rates[domain] = rate
-        # A change of policy on one task cannot affect another task's randomness
-        # or the order of the subsequent observations.
-        self._sources = {d: Random(self._rng.getrandbits(64)) for d in DOMAINS}
+        rng = Random(seed)
+        # Multiple observable states per source. No identifier or return rate in a state.
+        patterns = [
+            [('low','none','mid','steady'), ('mid','none','mid','steady'),
+             ('low','none','low','steady')],
+            [('high','sharp','low','shifting'), ('mid','sharp','low','shifting'),
+             ('high','sharp','mid','shifting')],
+            [('high','none','low','shifting'), ('mid','mild','low','shifting'),
+             ('high','mild','low','shifting')],
+            [('low','none','high','steady'), ('mid','none','high','steady')],
+        ]
+        rates = [.99, .56, .38]
+        rng.shuffle(rates)
+        rates.append(0.)
+        order = list(range(len(patterns)))
+        rng.shuffle(order)
+        self.channels = tuple(f'ch_{i}' for i in order)
+        self.patterns = dict(zip(self.channels, patterns))
+        self.rates = dict(zip(self.channels, rates))
+        if profile is not None:
+            for channel, rate in profile.items():
+                self.set_rate(channel, rate)
+        self._random = {ch: Random(rng.getrandbits(64)) for ch in self.channels}
+        self.channels = tuple(sorted(self.channels))
+        self._position = {ch: 0 for ch in self.channels}
+        self._scheduler = rng
         self._queue = []
-        self._reading = self._rng.randrange(256)
-        self._fault = 1 << self._rng.randrange(8)
-        self._sequence = list(range(5, 0, -1))
-        self._signal = self._rng.randrange(256)
-        self._samples = 0
-        self._next()
+        self._advance()
 
-    def _next(self):
+    def set_rate(self, channel, rate):
+        unit(rate)
+        if channel not in self.rates:
+            raise ValueError('invalid channel or rate')
+        self.rates[channel] = rate
+
+    def _advance(self):
         if not self._queue:
-            self._queue = list(DOMAINS)
-            self._rng.shuffle(self._queue)
-        self.domain = self._queue.pop()
+            self._queue = list(self.channels)
+            self._scheduler.shuffle(self._queue)
+        self.channel = self._queue.pop()
 
     def observe(self):
-        sensors = {
-            'anomalies': dict(reading=self._reading, reference=self._reading ^ self._fault),
-            'structure': dict(order=''.join(map(str, self._sequence))),
-            'novelty': dict(signal=self._signal),
-            'noise': dict(signal=0),
-        }
-        return ObservationInput('world/' + self.domain,
-                                features=dict(intent='request', domain=self.domain,
-                                              **sensors[self.domain]))
+        ch = self.channel
+        signal = self.patterns[ch][self._position[ch]]
+        return ObservationInput(ch, features=dict(zip(AXES, signal)))
 
     def step(self, action):
-        if action not in EFFORT:
-            raise ValueError('unknown world action')
-        domain = self.domain
-        rng = self._sources[domain]
-        if domain == 'anomalies':
-            # A detected mismatch can be checked or the faulty reading discarded.
-            if (action in ('engage', 'refuse') and self._fault
-                    and rng.random() < self._rates[domain]):
-                self._reading ^= self._fault
-                self._fault = 1 << rng.randrange(8)
-        elif domain == 'structure' and action == 'engage':
-            if rng.random() < self._rates[domain]:
-                seq = self._sequence
-                for i in range(len(seq)-1):
-                    if seq[i] > seq[i+1]:
-                        seq[i], seq[i+1] = seq[i+1], seq[i]
-                        break
-                else:
-                    seq.reverse()
-        elif domain == 'novelty' and action == 'engage':
-            # Integration of repeated samples improves decoding of the next signal.
-            self._samples += 1
-            precision = self._samples / (self._samples + 6)
-            if rng.random() < self._rates[domain] * precision:
-                self._signal = (self._signal + rng.randrange(1, 256)) % 256
-        # No action changes the stationary source.
-        self._next()
+        if action not in ('engage','brush_off','pushback','refuse','silence'):
+            raise ValueError('unknown action')
+        ch = self.channel
+        rng = self._random[ch]
+        if action == 'engage' and rng.random() < self.rates[ch]:
+            size = len(self.patterns[ch])
+            self._position[ch] = (self._position[ch] + rng.randrange(1, size)) % size
+        self._advance()
         return self.observe()
 
 
-def grow(core, steps, seed=0, profile=None):
+def grow_emergent(core, steps, seed=0, profile=None, *, world=None):
     if type(steps) is not int or steps < 0:
-        raise ValueError('invalid step count')
-    world = WorldEnv(seed, profile)
-    counts = {domain: Counter() for domain in DOMAINS}
+        raise ValueError('invalid steps')
+    if world is None:
+        world = EmergentWorldEnv(seed, profile)
+    counts = {ch: Counter() for ch in sorted(world.channels)}
     obs = world.observe()
     for _ in range(steps):
-        decision = core.process(obs)
-        if 'capacity' in decision.reason_nodes:
-            raise ValueError('no memory for world identity')
+        result = core.process(obs)
+        if 'capacity' in result.reason_nodes:
+            raise ValueError('insufficient memory for another source')
         action = core.field.last_action or 'silence'
-        counts[world.domain][action] += 1
+        counts[obs.speaker_id][action] += 1
         obs = world.step(action)
     return counts

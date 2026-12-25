@@ -1,10 +1,10 @@
-"""V15 local chat and legacy V10 evaluation fixtures."""
+"""V16 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
 
 from mara import SocialCore, ObservationInput, respond, render_self_report
-from mara.world import grow
+from mara.world import grow_emergent
 
 
 def packet(sid, scenario, rng):
@@ -26,16 +26,17 @@ def packet(sid, scenario, rng):
 
 def grow_session(path, steps, seed):
     core = SocialCore.load(path) if path.exists() else SocialCore(seed=seed)
-    counts = grow(core, steps, seed)
+    counts = grow_emergent(core, steps, seed)
     report = core.build_self_report()
     core.save(path)
     print(f'[мир] steps={steps} seed={seed} active={report.active_count}/800 '
           f'plastic={report.plastic_count}/{core.field.plastic_capacity} '
+          f'energy={core.energy:.3f} selectivity_ratio={report.selectivity_ratio:.3f} '
           f'pruned={report.pruned_count} memory_peak={core.memory.peak}/200')
-    strengths = {d: work for d, work, _ in report.scores}
-    for domain, actions in counts.items():
-        summary = ' '.join(f'{name}={n}' for name, n in sorted(actions.items()))
-        print(f'{domain:10} score={strengths.get(domain, 0):.3f} {summary}')
+    for channel, actions in counts.items():
+        visits = sum(actions.values())
+        share = actions['engage'] / visits if visits else 0.
+        print(f'{channel} engage={actions["engage"]}/{visits} ({share:.1%})')
     print(render_self_report(report))
 
 
@@ -91,7 +92,7 @@ def chat(state=None, adapter: InputAdapter | None = None):
             print(f'[стенд] {sid} trust={v.trust_level:.3f} mode={v.mode} intent={v.intent} '
                   f'allow_speech={v.allow_speech} used={core.memory.used} '
                   f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
-                  f'action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
+                  f'energy={core.energy:.2f} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
                   f'prev_delta={delta} pruned={brain["pruned"]}')
             if text:
                 print(text)

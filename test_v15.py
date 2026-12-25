@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from mara import SocialCore, render_self_report, respond
-from mara.adapter import StructuralInputAdapter
+from mara.adapter import LegacyStructuralInputAdapter as StructuralInputAdapter
 from mara.contracts import DOMAINS
 from mara.field import domain_key
 from mara.world import WorldEnv, grow

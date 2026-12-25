@@ -46,6 +46,8 @@ _TOPICS = MappingProxyType({
 
 def render_self_report(report: SelfReport) -> str:
     """Verbalize only the given immutable snapshot of shared weights."""
+    if report.encounters:
+        return _render_signals(report)
     if not report.active_count:
         return 'Я пока присматриваюсь. Ещё ни на чём не остановилась.'
     lines = []
@@ -62,4 +64,27 @@ def render_self_report(report: SelfReport) -> str:
         lines.append(f'На {seen[domain]} я стараюсь тратить меньше сил.')
     capacity = 1000 - report.active_count
     lines.append(f'Для новых связей свободно {capacity - report.plastic_count} из {capacity} мест.')
+    return ' '.join(lines)
+
+
+def _describe(signal):
+    a, b, c, d = signal
+    change = {'low':'предсказуемые', 'mid':'умеренно необычные', 'high':'неожиданные'}[a]
+    conflict = {'none':'без противоречий', 'mild':'с небольшими расхождениями',
+                'sharp':'с резкими противоречиями'}[b]
+    repeat = {'low':'редкими', 'mid':'периодическими', 'high':'частыми'}[c]
+    stability = {'steady':'ровным', 'shifting':'переменчивым'}[d]
+    return f'{change} сигналы {conflict}, с {repeat} повторами и {stability} откликом'
+
+
+def _render_signals(report):
+    lines = []
+    if report.engaged_profile:
+        lines.append(f'Чаще всего я вкладываю силы в {_describe(report.engaged_profile[0])}.')
+    else:
+        lines.append('Я пока присматриваюсь.')
+    if report.dropped_profile:
+        lines.append(f'Чтобы сберечь силы, я пропускаю {_describe(report.dropped_profile[0])}.')
+    lines.append(f'Всего я пропустила {report.selectivity_ratio:.0%} сигналов. '
+                 f'В среднем у меня оставалось {report.avg_energy:.0%} энергии.')
     return ' '.join(lines)

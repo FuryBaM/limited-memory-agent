@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from mara import SocialCore
-from mara.adapter import StructuralInputAdapter
+from mara.adapter import LegacyStructuralInputAdapter as StructuralInputAdapter
 
 SEEDS = (0, 7, 19, 42, 101)
 REQUEST = 'Ответь, пожалуйста.'
