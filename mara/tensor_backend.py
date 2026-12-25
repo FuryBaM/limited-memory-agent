@@ -30,6 +30,10 @@ class Raw(C.Structure):
     ]
 
 
+class SynapticRaw(C.Structure):
+    _fields_ = [(key, Raw) for key in ("core","plastic","gain","heat","obs")] + [("max_norm", F)]
+
+
 class Entry(C.Structure):
     _fields_ = [("name", S), ("tensor", Raw)]
 
@@ -60,7 +64,13 @@ def check(code):
 def library():
     lib = C.CDLL(str(LIB))
     t, p, file = C.POINTER(Raw), C.POINTER(L), C.POINTER(File)
+    layer, ids = C.POINTER(SynapticRaw), C.POINTER(I)
     signatures = dict(
+        l2_norm=[t,t],
+        synaptic_alloc=[layer,t,F,ids],
+        synaptic_forward=[layer,ids,L,t],
+        synaptic_update=[layer,ids,L,t,F,F,F],
+        synaptic_decay=[layer,F,F],
         tensor_create=[t, I, I, p],
         tensor_free=[t],
         clamp=[t, F, F, t],
@@ -110,7 +120,7 @@ def layout(shape):
 
 
 class Tensor:
-    def __init__(self, backend, shape, dtype, values=None):
+    def __init__(self, backend, shape, dtype, values=None, *, local=False):
         self.backend, self.shape, self.dtype = backend, tuple(shape), dtype
         self.size, stride = layout(self.shape)
         if dtype not in DTYPES:
@@ -118,14 +128,15 @@ class Tensor:
         typ = DTYPES[dtype]
         code = 1 if dtype == "F32" else 2
         self.raw = Raw()
-        if backend.lib:
+        if backend.lib and not local:
             check(
                 backend.lib.mara_tensor_create(self.raw, code, len(shape), (L * len(shape))(*shape))
             )
             self.data = (typ * self.size).from_address(self.raw.data)
             weakref.finalize(self.data, backend.lib.mara_tensor_free, self.raw)
         else:
-            self.data = (typ * self.size)()
+            storage = C.create_string_buffer(4*self.size+63)
+            self.data = (typ * self.size).from_buffer(storage, -C.addressof(storage)%64)
             self.raw = Raw(
                 C.addressof(self.data), len(shape), code, (L * 4)(*shape), (L * 4)(*stride), 0
             )
@@ -305,6 +316,23 @@ class Backend:
 
     def decay(self, x, gamma):
         return self._apply("decay", x, gamma)
+
+    def l2_norm(self, x):
+        if x.dtype != 'F32' or len(x.shape) not in (1,2) or not x.size:
+            raise ValueError("expected F32 vector or matrix")
+        out = Tensor(self, x.shape, 'F32', local=True)
+        if self.lib:
+            check(self.lib.mara_l2_norm(x.raw, out.raw))
+        else:
+            d = x.shape[-1]
+            for i in range(0, x.size, d):
+                row = x.data[i:i+d]
+                norm = math.sqrt(sum(v*v for v in row))
+                if not math.isfinite(norm):
+                    raise ValueError("non-finite vector")
+                if norm >= 1e-8:
+                    out.data[i:i+d] = [v/norm for v in row]
+        return out
 
     def softmax(self, x):
         return self._apply("softmax", x)

@@ -73,6 +73,8 @@ class PlasticField:
         self.regen = regen
         self.last_action = self.last_zone = self.prev_delta = None
         self.delta_reason = 'neutral'
+        self.token_cosine = 0.
+        self.token_vector = None
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
 
@@ -87,6 +89,22 @@ class PlasticField:
     @property
     def plastic_capacity(self):
         return self.capacity - len(self._zones['active'])
+
+    def bind_synaptic(self,layer):
+        self.token_vector = None
+        self.token_cosine = 0.
+        # Unit prototype for the learned valence coordinate, independent of D_core.
+        self._prototype = layer.backend.tensor((1,layer.d_out))
+        self._prototype.data[layer.d_core] = 1.
+
+    def receive_tokens(self,layer,tokens):
+        self.token_cosine = 0.
+        self.token_vector = None
+        if tokens:
+            ids = [layer.alloc(t) for t in tokens
+                   if t in layer.slots or len(layer.slots) < layer.capacity]
+            self.token_vector = layer.forward(ids)
+            self.token_cosine = layer.backend.matvec(self._prototype,self.token_vector).data[0]
 
     def diagnostics(self):
         return dict(delta_reason=self.delta_reason, assoc_score=self.assoc_score, assoc_band=self.assoc_band,
@@ -262,7 +280,8 @@ class PlasticField:
             # Learned friction discounts resource-intensive actions. The cost
             # of one short response is the reference point.
             if cost:
-                score += self.assoc_score * 6 * (cost - EFFORT['brush_off'])
+                # Modulate only evidence that passed V23's reliability gate.
+                score += self.assoc_score * (6 + .25*self.token_cosine) * (cost - EFFORT['brush_off'])
             # Under friction explore untried, inexpensive responses. Once
             # tried, only their measured return competes with resting.
             if tokens and p is None and cost:

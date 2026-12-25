@@ -19,11 +19,22 @@ class BrainScale:
     tactics_cap: int = 64
     broca_cap: int = 512
 
+    synaptic_v: int = 500
+    d_core: int = 32
+    d_plast: int = 8
+
     def __post_init__(self):
         for f in fields(self):
             n = getattr(self, f.name)
             if type(n) is not int or not f.default <= n <= 1_000_000:
                 raise ValueError(f"invalid {f.name}")
+
+        # V23 and V24 capacity names control one common token namespace.
+        cap = max(self.lexicon_cap,self.synaptic_v)
+        object.__setattr__(self,'synaptic_v',cap)
+        object.__setattr__(self,'lexicon_cap',cap)
+        if cap*(self.d_core+self.d_plast+3)>2**26:
+            raise ValueError('synaptic allocation too large')
 
     @property
     def active_cap(self):
@@ -208,6 +219,7 @@ def scale_brain(core, new_scale):
         raise ValueError("expected BrainScale")
     if any(getattr(new_scale, f.name) < getattr(core.scale, f.name) for f in fields(new_scale)):
         raise ValueError("scale only supports growth")
+    layer = core.synaptic.resized(new_scale.synaptic_v,new_scale.d_core,new_scale.d_plast)
     for owner, rows, cap in (
         (core.field, core.field._zones["active"], new_scale.plastic_cap),
         (core.lexicon, core.lexicon._entries, new_scale.lexicon_cap),
@@ -218,5 +230,8 @@ def scale_brain(core, new_scale):
         rows.store.grow(cap)
         owner.capacity = cap
     core.field.active_limit = new_scale.active_cap
+    core.synaptic = core.lexicon.synaptic = layer
+    layer.on_evict = core.lexicon.evict
+    core.field.bind_synaptic(layer)
     core.scale = new_scale
     return core

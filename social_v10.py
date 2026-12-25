@@ -124,13 +124,36 @@ def read_session(state, paths, core=None):
     show_language(language)
 
 
+def show_synapses(layer, words):
+    import math
+
+    def row(buf, width, i):
+        return buf[i*width:(i+1)*width]
+
+    if not words:
+        print('слово | gain | ||plastic|| | heat | obs')
+        for word,i in sorted(layer.slots.items(),key=lambda x:-layer.heat.data[x[1]])[:15]:
+            length = math.hypot(*row(layer.plastic.data,layer.d_plast,i))
+            print(f'{word} | {layer.gain.data[i]:.4f} | {length:.4f} | '
+                  f'{layer.heat.data[i]:.3f} | {layer.obs.data[i]}')
+    elif len(words)==2 and all(word in layer.slots for word in words):
+        def cosine(x,y):
+            div = math.hypot(*x)*math.hypot(*y)
+            return sum(a*b for a,b in zip(x,y))/div if div else 0.
+        core = [row(layer.core,layer.d_core,layer.slots[w]) for w in words]
+        full = [layer.forward(w).data[:] for w in words]
+        print(f'cos(core)={cosine(*core):.6f}  cos(forward)={cosine(*full):.6f}')
+    else:
+        print('[стенд] /синапсы [два известных токена]')
+
+
 def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None):
     buffer = bytearray()
     path = Path(state) if state else None
     core = core or (SocialCore.load(path) if path and path.exists() else SocialCore())
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /люди   /язык   /тишина [n]   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /синапсы   /речь   /я   /люди   /язык   /тишина [n]   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = chat_line(core, sid, idle_sec, buffer).strip()
@@ -144,6 +167,9 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd.split()[0] == '/синапсы':
+                show_synapses(core.synaptic,cmd.lower().split()[1:])
                 continue
             if cmd == '/язык':
                 show_language(core.broca_frames)
@@ -253,7 +279,7 @@ if __name__=='__main__':
     parser.add_argument('--backend', choices=('auto','py','cpp'), default='auto')
     parser.add_argument('--export-tensors', type=Path)
     parser.add_argument('--import-tensors', type=Path)
-    parser.add_argument('--scale', help='plastic=4096,self_reg=256,lexicon=1000,tactics=128,broca=1024')
+    parser.add_argument('--scale', help='plastic=4096,self_reg=256,synaptic_v=2048,d_core=64,d_plast=16,tactics=128,broca=1024')
     args = parser.parse_args()
     if not 0 <= args.idle_sec < float('inf'):
         parser.error('--idle-sec требует конечное неотрицательное число')
@@ -281,7 +307,8 @@ if __name__=='__main__':
             settings = {}
             for piece in args.scale.split(','):
                 name,number = piece.split('=')
-                key = name.strip()+'_cap'
+                name = name.strip()
+                key = name if name in ('synaptic_v','d_core','d_plast') else name+'_cap'
                 if key not in vars(type(core.scale)) or key in settings:
                     raise ValueError('Неизвестный или повторный параметр масштаба')
                 settings[key] = int(number)

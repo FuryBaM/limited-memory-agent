@@ -62,6 +62,21 @@ MARA int mara_scatter_row(MaraTensor *, int64_t, const MaraTensor *);
 MARA int mara_safetensors_save(const char *path, const MaraFile *);
 MARA int mara_safetensors_load(const char *path, MaraFile *);
 MARA int mara_file_free(MaraFile *);
+/* Borrowed, contiguous SoA. The caller owns all five buffers. Active ids
+   are I32; vectors must not overlap any of the layer's buffers. */
+typedef struct {
+  MaraTensor core, plastic, gain, heat, obs;
+  float plastic_max_norm;
+} MaraSynapticLayer;
+MARA int mara_l2_norm(const MaraTensor *, MaraTensor *);
+MARA int mara_synaptic_forward(const MaraSynapticLayer *, const int32_t *,
+                               int64_t count, MaraTensor *out_vec);
+MARA int mara_synaptic_update(MaraSynapticLayer *, const int32_t *, int64_t count,
+                              const MaraTensor *state_ctx, float prev_delta,
+                              float lr_plast, float lr_gain);
+MARA int mara_synaptic_decay(MaraSynapticLayer *, float gamma_heat, float gamma_plastic);
+MARA int mara_synaptic_alloc(MaraSynapticLayer *, const MaraTensor *core_vec,
+                             float init_heat, int32_t *out_slot_id);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,

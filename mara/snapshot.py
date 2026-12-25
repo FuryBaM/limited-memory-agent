@@ -27,7 +27,7 @@ def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def pack(core):
+def pack(core, *, tensor_manifest=False):
     m, field, lexicon, habits = core.memory, core.field, core.lexicon, core.habits
     regulator, personal = core.self_regulation, core.speaker_tactics
     silence, language = core.idle, core.broca_frames
@@ -78,6 +78,7 @@ def pack(core):
     data['broca_frames'] = language.dump()
     for sid, s in m.speakers.items():
         data['speakers'][sid].update({k: getattr(s, k) for k in CONTACT_FIELDS})
+    data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
     if core.scale != BrainScale():
         data['brain_scale'] = asdict(core.scale)
     return data
@@ -126,11 +127,13 @@ def load(cls, path, backend='auto'):
         raise ValueError(f'invalid SocialCore snapshot ({exc})') from exc
 
 
-def restore(cls, data, backend='auto'):
+def restore(cls, data, backend='auto', *, tensors=None):
     require(type(data) is dict)
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if 'synaptic' in data:
+        extra.add('synaptic')
     if 'brain_scale' in data:
         extra.add('brain_scale')
     scale = BrainScale(**data.get('brain_scale',{}))
@@ -267,6 +270,13 @@ def restore(cls, data, backend='auto'):
                     re.fullmatch('[1-9a-f][0-9a-f]{0,15}', fid) and int(fid,16) <= core.broca_frames.serial)
     else:
         core.broca_frames.frozen = core.field.frozen
+    layer = core.synaptic
+    layer.seed = core.field.seed
+    if 'synaptic' in data:
+        layer.restore(data['synaptic'],tensors)
+        require(all(token in layer.slots for token in core.lexicon.entries))
+    else:
+        layer.migrate(core.lexicon.entries)
     return core
 
 

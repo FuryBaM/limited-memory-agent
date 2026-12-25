@@ -68,6 +68,7 @@ class AssociativeLexicon:
     capacity = CAPACITY
 
     def __init__(self):
+        self.synaptic = None
         self.capacity = CAPACITY
         self._entries = Rows(Columns(Association, self.capacity))
 
@@ -81,8 +82,28 @@ class AssociativeLexicon:
     def tick(self):
         self._entries.store.tick(.995)
 
-    def settle(self, tokens, delta):
+    def evict(self, token):
+        if token in self._entries:
+            del self._entries[token]
+
+    def scalar(self, token):
+        """Live signed valence and LTP/LTD gain. V23 expected_delta stays exact."""
+        layer = self.synaptic
+        i = layer.slots[token]
+        return layer.plastic.data[i*layer.d_plast],layer.gain.data[i]
+
+    def settle(self, tokens, delta, context=None):
+        tokens = tuple(tokens)
+        layer = self.synaptic
+        if layer and tokens:
+            for token in tokens:
+                layer.alloc(token)
+            ids = [layer.slots[t] for t in tokens if t in layer.slots]
+            layer.update(ids,context if context is not None else [1.]+[0.]*(layer.d_plast-1),delta)
+
         for token in tokens:
+            if layer and token not in layer.slots:
+                continue
             if token not in self._entries:
                 if len(self) == self.capacity:
                     victim = self._entries.coldest()
@@ -91,8 +112,17 @@ class AssociativeLexicon:
             self._entries[token].observe(delta)
 
     def score(self, tokens):
-        votes = [v for t in tokens if (entry := self._entries.get(t)) and (v := entry.evidence())]
-        return sum(votes) / len(tokens) if votes else 0.
+        votes = []
+        for token in tokens:
+            entry = self._entries.get(token)
+            if entry and (v := entry.evidence()):
+                valence,gain = self.scalar(token) if self.synaptic else (0.,1.)
+                votes.append((v,gain*(1+abs(valence))))
+        if not votes:
+            return 0.
+        # Keep the V23 denominator: unseen words dilute the observed votes.
+        return (sum(v*w for v,w in votes)/sum(w for _,w in votes)
+                * len(votes)/len(tokens))
 
     def top(self, sign):
         hot = [(t, e) for t, e in self._entries.items() if sign * e.evidence() >= .25]

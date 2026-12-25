@@ -99,8 +99,8 @@ def columns(data, scale):
 
 
 def export(core, path):
-    data = snapshot.pack(core)
-    tensors = {}
+    data = snapshot.pack(core,tensor_manifest=True)
+    tensors = {"synaptic."+name:t for name,t in zip(core.synaptic.names,core.synaptic.buffers())}
     make = core.backend.tensor
     for name, shape, dtype, rows, keys in columns(data, core.scale):
         t = tensors[name] = make(shape, dtype=dtype)
@@ -129,7 +129,7 @@ def export(core, path):
     for i in range(len(params)):
         keys.data[i] = i + 1
     meta = {
-        "mara.version": "23",
+        "mara.version": "24",
         "mara.state": snapshot.encode(data).decode(),
         "mara.actions": ",".join(ACTIONS),
     }
@@ -139,7 +139,7 @@ def export(core, path):
 def restore(cls, path, backend):
     tensors, meta = Backend(backend).load(path)
     try:
-        require(meta["mara.version"] == "23" and meta["mara.actions"] == ",".join(ACTIONS))
+        require(meta["mara.version"] in ("23","24") and meta["mara.actions"] == ",".join(ACTIONS))
         data = json.loads(meta["mara.state"], object_pairs_hook=unique)
         scale = BrainScale(**data.get("brain_scale", {}))
 
@@ -178,9 +178,11 @@ def restore(cls, path, backend):
                         if present:
                             x = (upper << 32) + (x & 0xFFFFFFFF)
                     row[key] = x
-        require(not tensors)
+        require(("synaptic" in data) == (meta["mara.version"]=="24"))
         data["checksum"] = sha256(snapshot.encode(data)).hexdigest()
-        return snapshot.restore(cls, data, backend)
+        core = snapshot.restore(cls, data, backend,tensors=tensors)
+        require(not tensors)
+        return core
     except (
         AttributeError,
         KeyError,

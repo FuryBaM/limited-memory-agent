@@ -9,6 +9,7 @@ from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, Spee
 from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
 from .slots import BrainScale, scale_brain
 from .tensor_backend import Backend
+from .synaptic import SynapticTokenLayer
 from .memory import DualMemory, Speaker, SPEECH_RESERVE
 from .frames import BrocaFrames, SLOT
 from . import legacy, snapshot, idle, broca
@@ -39,6 +40,7 @@ class SocialCore:
         self.broca_frames = BrocaFrames()
         self.broca_frames.frozen = frozen
         self.backend = Backend(backend)
+        self.synaptic = SynapticTokenLayer(backend=self.backend,seed=seed)
         self.scale = BrainScale()
         for table in (self.memory.fast, self.field._zones['active'], self.lexicon._entries,
                       self.habits._entries, self.self_regulation._slots,
@@ -62,6 +64,7 @@ class SocialCore:
         """Advance one silent step. No clock, threads or incoming observation."""
         state = self.idle
         state.ticks += 1
+        self.synaptic.decay()
         self.field.last_action = self.field.last_zone = self.field.prev_delta = None
         self.field.delta_reason = 'neutral'
         self.reconfig_cost = 0.
@@ -242,6 +245,7 @@ class SocialCore:
         if not self.field.frozen:
             self.self_regulation.tick()
         self.lexicon.tick()
+        self.synaptic.decay(.995,1.)
         if not self.field.frozen:
             self.habits.tick()
         if s is None:
@@ -306,7 +310,12 @@ class SocialCore:
         if not speaker.channel_only:
             self.speaker_tactics.settle(sid, trace.action, self.field.prev_delta)
         self.broca_frames.settle(trace.frame_id, trace.action, self.field.prev_delta)
-        self.lexicon.settle(trace.tokens, self.field.prev_delta)
+        delta = self.field.prev_delta
+        context = [1., self.energy, self.self_regulation.streak/8,
+                   (delta>0)-(delta<0), float(trace.action=='engage'),
+                   float(trace.action=='silence'), trace.risk, trace.surprise]
+        context.extend([0.]*(self.synaptic.d_plast-len(context)))
+        self.lexicon.settle(trace.tokens, delta, context)
         if not self.field.frozen:
             self.habits.settle(trace.habits, self.field.prev_delta)
             debit = self.self_regulation.settle(trace.trial, self.field.prev_delta, self.energy)
@@ -409,6 +418,7 @@ class SocialCore:
                                   signature=signature, safe=bool(active) and h < .15 and b > .55)
             if s.pending_turn:
                 self._credit(sid, s)
+        self.field.receive_tokens(self.synaptic, tokens)
         self.field.assoc_score = self.lexicon.score(tokens)
         self.field.assoc_band = assoc_band(self.field.assoc_score)
         if query and self.idle.waiting == sid and not isinstance(o.features, ChannelState):
