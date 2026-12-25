@@ -1,4 +1,6 @@
 """Local social policy. No simulator, text matching or language model."""
+from dataclasses import replace
+from .lexicon import AssociativeLexicon, assoc_band, read_tokens
 from secrets import token_hex
 from threading import RLock
 
@@ -19,6 +21,7 @@ def impulse(mode,intent,trust,reasons,changes=()):
 
 class SocialCore:
     def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN):
+        self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
         self._lock = RLock()
@@ -29,11 +32,12 @@ class SocialCore:
 
     def build_self_report(self) -> SelfReport:
         with self._lock:
-            return self.field.report()
+            return replace(self.field.report(), assoc_count=len(self.lexicon),
+                           negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
 
     def save(self, path):
         with self._lock:
-            snapshot.save(self.memory, self.field, path)
+            snapshot.save(self.memory, self.field, path, self.lexicon)
 
     @classmethod
     def load(cls, path):
@@ -79,6 +83,7 @@ class SocialCore:
         if not isinstance(obs,ObservationInput):
             raise TypeError('expected ObservationInput')
         signal = read_signal(obs.features) if obs.benefit is None else None
+        tokens = read_tokens(obs.features) if signal is not None else ()
         sid = obs.speaker_id
         with self._lock:
             m = self.memory
@@ -86,6 +91,7 @@ class SocialCore:
             if obs.channel == 'feedback' and self.action_token(sid) != obs.action_token:
                 raise ValueError('invalid, stale or foreign action_token')
             self.field.tick()
+            self.lexicon.tick()
             if s is None:
                 if not m.room(3):
                     return impulse('SILENCE','none',0.,['capacity'])
@@ -95,7 +101,7 @@ class SocialCore:
             else:
                 facts = obs.features
                 if signal is not None:
-                    facts = {k:v for k,v in facts.items() if k not in AXES and k != 'domain'}
+                    facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens')}
                     if not facts:
                         facts = {k:obs.features[k] for k in AXES}
                     self.field.energy = min(1., self.energy + self.field.regen)
@@ -106,7 +112,7 @@ class SocialCore:
             m.scratch = 1
             m.check()
             try:
-                result = self._turn(obs,s,nodes,signal)
+                result = self._turn(obs,s,nodes,signal,tokens)
                 if signal is not None:
                     # A guarded probe is a short utterance. Other non-field
                     # decisions in this path are silent safety gates.
@@ -126,7 +132,7 @@ class SocialCore:
                      if type(obs.features.get(k)) in (str, bool)}
         return digest(obs.speaker_id, sorted(nodes), structure)
 
-    def _turn(self,o,s,nodes,signal):
+    def _turn(self,o,s,nodes,signal,tokens):
         m,sid = self.memory,o.speaker_id
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
         reasons = [f'{name}={v}' for (name,v),_ in active]
@@ -165,7 +171,11 @@ class SocialCore:
                         s.surprise += .35 * (mismatch - s.surprise)
                 self.field.settle(s.pending_turn, h, s.surprise, None if query else b,
                                   signature=signature, safe=bool(active) and h < .15 and b > .55)
+            if self.field.prev_delta is not None:
+                self.lexicon.settle(s.pending_turn.tokens, self.field.prev_delta)
             s.pending_turn = None
+        self.field.assoc_score = self.lexicon.score(tokens)
+        self.field.assoc_band = assoc_band(self.field.assoc_score)
         if s.locked:
             return impulse('QUARANTINE','none',s.trust,['session.locked'],['new_session'])
 
@@ -215,7 +225,8 @@ class SocialCore:
             if signal is not None:
                 if self.energy < EFFORT['refuse']:
                     return impulse('SILENCE', 'none', s.trust, ['energy'])
-                s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, protected=True)
+                s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, protected=True,
+                                                          tokens=tokens, sid=sid)
                 return impulse('ACT', 'refuse', s.trust, causes+['harm'], ['lower_predicted_harm'])
             return self._choose(s, signature, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
         # Lack of benefit alone must not block a low-risk trial: a different
@@ -227,7 +238,7 @@ class SocialCore:
         if not active and signal is None:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
         if signal is not None:
-            s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise)
+            s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, tokens=tokens, sid=sid)
             action = s.pending_turn.action
             if action == 'silence':
                 return impulse('SILENCE', 'none', s.trust, reasons)

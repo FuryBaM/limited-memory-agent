@@ -1,3 +1,4 @@
+from .lexicon import AssociativeLexicon
 from .field import PlasticField
 from .contracts import ObservationInput, BrocaImpulse, SelfReport
 from .core import SocialCore

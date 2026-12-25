@@ -1,0 +1,100 @@
+"""Bounded associations learned exclusively from settled turn traces."""
+from dataclasses import dataclass
+import re
+from types import MappingProxyType
+
+CAPACITY = 500
+MAX_TOKENS = 32
+WORD = re.compile(r'[^\W_]{3,64}')
+BANDS = ('negative', 'neutral', 'positive')
+
+
+def tokenize(text):
+    seen = {}
+    for match in re.finditer(r'[^\W_]+', text.lower()):
+        token = match.group()
+        if WORD.fullmatch(token):
+            seen[token] = None
+            if len(seen) == MAX_TOKENS:
+                break
+    return list(seen)
+
+
+def valid_token(token):
+    return type(token) is str and WORD.fullmatch(token) and token == token.lower()
+
+
+def read_tokens(features):
+    tokens = features.get('tokens', ())
+    if (type(tokens) not in (list, tuple) or len(tokens) > MAX_TOKENS
+            or not all(map(valid_token, tokens))):
+        raise ValueError('invalid tokens')
+    return tuple(dict.fromkeys(tokens))
+
+
+@dataclass(slots=True)
+class Association:
+    expected_delta: float = 0.
+    variance: float = 0.
+    consistency: float = 0.
+    heat: float = 0.
+    hits: int = 0
+    signed_hits: int = 0
+
+    def observe(self, delta):
+        self.hits += 1
+        rate = max(.12, 1 / self.hits)
+        diff = delta - self.expected_delta
+        self.expected_delta += rate * diff
+        self.variance = (1-rate) * (self.variance + rate * diff**2)
+        sign = (delta > 0) - (delta < 0)
+        if sign:
+            self.signed_hits += 1
+            self.consistency += max(.12, 1 / self.signed_hits) * (sign - self.consistency)
+        self.heat = min(100., self.heat + 1.)
+
+    def evidence(self):
+        if (self.signed_hits < 4 or abs(self.consistency) < .65
+                or self.expected_delta * self.consistency <= 0):
+            return 0.
+        return self.consistency * min(1., self.heat / 3.) * min(1., abs(self.expected_delta) / .02)
+
+
+class AssociativeLexicon:
+    capacity = CAPACITY
+
+    def __init__(self):
+        self._entries = {}
+
+    def __len__(self):
+        return len(self._entries)
+
+    @property
+    def entries(self):
+        return MappingProxyType(self._entries)
+
+    def tick(self):
+        for entry in self._entries.values():
+            entry.heat *= .995
+
+    def settle(self, tokens, delta):
+        for token in tokens:
+            if token not in self._entries:
+                if len(self) == CAPACITY:
+                    victim = min(self._entries, key=lambda t: self._entries[t].heat)
+                    del self._entries[victim]
+                self._entries[token] = Association()
+            self._entries[token].observe(delta)
+
+    def score(self, tokens):
+        votes = [v for t in tokens if (entry := self._entries.get(t)) and (v := entry.evidence())]
+        return sum(votes) / len(tokens) if votes else 0.
+
+    def top(self, sign):
+        hot = [(t, e) for t, e in self._entries.items() if sign * e.evidence() >= .25]
+        hot.sort(key=lambda pair: (-pair[1].heat, pair[0]))
+        return tuple(t for t, _ in hot[:5])
+
+
+def assoc_band(score):
+    return 'negative' if score <= -.25 else 'positive' if score >= .25 else 'neutral'

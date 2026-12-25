@@ -35,10 +35,11 @@ class Trace:
     risk: float
     surprise: float
     recovery: float = 0.
+    tokens: tuple[str, ...] = ()
 
     @property
     def signature(self):
-        return self.keys[0][0]
+        return self.keys[0][0][:4] if self.tokens else self.keys[0][0]
 
     @property
     def effort_cost(self):
@@ -60,6 +61,8 @@ class PlasticField:
         unit(regen)
         self.regen = regen
         self.last_action = self.last_zone = self.prev_delta = None
+        self.assoc_score = 0.
+        self.assoc_band = 'neutral'
 
     @property
     def active(self):
@@ -74,12 +77,15 @@ class PlasticField:
         return TOTAL_LIMIT - len(self._zones['active'])
 
     def diagnostics(self):
-        return dict(energy=self.energy, active=len(self.active), plastic=len(self.plastic), pruned=self.pruned,
+        return dict(assoc_score=self.assoc_score, assoc_band=self.assoc_band,
+                    energy=self.energy, active=len(self.active), plastic=len(self.plastic), pruned=self.pruned,
                     plastic_capacity=self.plastic_capacity, prev_delta=self.prev_delta,
                     action=self.last_action, zone=self.last_zone)
 
     def tick(self):
         self.last_action = self.last_zone = self.prev_delta = None
+        self.assoc_score = 0.
+        self.assoc_band = 'neutral'
         for table in self._zones.values():
             for p in table.values():
                 p.age += 1
@@ -209,10 +215,13 @@ class PlasticField:
         self.skipped += int(action in ('silence', 'brush_off'))
         self.energy_sum += self.energy
 
-    def choose_signal(self, signal, trust, risk, surprise, protected=False):
+    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None):
         parts = projections(signal, self.energy, trust)
         votes = {}
         candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
+        if tokens:
+            candidates += (('pushback', .08),)
+            personal = (*signal, digest(sid), self.assoc_band)
         if protected:
             candidates = (('refuse', .38),)
         for action, initial in candidates:
@@ -231,8 +240,24 @@ class PlasticField:
                     votes_by_zone[p.zone] += share * (p.weight + bonus)
                 else:
                     votes_by_zone['plastic'] += share * initial
+            if tokens:
+                # Inherit the world prediction. Personal updates never rewrite it.
+                key = personal, action
+                keys = [key]
+                initial = sum(votes_by_zone.values())
+                p = self._get(key)
+                if p:
+                    votes_by_zone = {p.zone: p.weight + .3 * p.age / (p.age + 80) / (1 + p.heat)}
             # Scarcity raises the opportunity cost of acting now.
             score = sum(votes_by_zone.values()) - cost * 2.5 * (1 - self.energy)
+            # Learned friction discounts resource-intensive actions. The cost
+            # of one short response is the reference point.
+            if cost:
+                score += self.assoc_score * 6 * (cost - EFFORT['brush_off'])
+            if action == 'pushback':
+                # The first cheap challenge is exploratory. Subsequent votes
+                # rely more heavily on this person's own measured outcomes.
+                score -= (.06 if p else .26) * self.assoc_score
             votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
         action = max(votes, key=lambda a: votes[a][0])
         _, keys, initial, self.last_zone = votes[action]
@@ -240,7 +265,7 @@ class PlasticField:
         if not self.frozen and not self.plastic_frozen:
             self._grow(keys, initial)
         recovery = min(1. - self.energy, REST + self.regen) if action == 'silence' else 0.
-        return Trace(keys, action, risk, surprise, recovery)
+        return Trace(keys, action, risk, surprise, recovery, tokens)
 
     def settle_signal(self, trace, signal, risk, benefit):
         # Measure movement on the same input stream before selecting the next action.
@@ -249,7 +274,8 @@ class PlasticField:
         else:
             change = .7 * (signal != trace.signature) + trace.risk - risk
         if trace.action == 'silence' and benefit is None:
-            change = trace.recovery
+            # Rest restores energy, but is no evidence in favour of a word.
+            change = 0. if trace.tokens else trace.recovery
         net = self.prev_delta = change - trace.effort_cost
         if self.frozen:
             return

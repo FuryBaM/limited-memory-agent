@@ -46,6 +46,17 @@ _TOPICS = MappingProxyType({
 
 def render_self_report(report: SelfReport) -> str:
     """Verbalize only the given immutable snapshot of shared weights."""
+    lines = [_experience(report)]
+    if report.negative_tokens:
+        lines.append('Я чаще теряла силы после слов «' + '», «'.join(report.negative_tokens) + '».')
+    if report.positive_tokens:
+        lines.append('С полезным сдвигом у меня связаны слова «' + '», «'.join(report.positive_tokens) + '».')
+    if not report.negative_tokens and not report.positive_tokens:
+        lines.append('Устойчивых словесных связей у меня пока нет.')
+    return ' '.join(lines)
+
+
+def _experience(report):
     if report.encounters:
         return _render_signals(report)
     if not report.active_count:

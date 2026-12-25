@@ -1,4 +1,4 @@
-"""V16 local chat and legacy V10 evaluation fixtures."""
+"""V17 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
@@ -45,7 +45,7 @@ def chat(state=None, adapter: InputAdapter | None = None):
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = input(f'{sid}> ').strip()
@@ -59,6 +59,16 @@ def chat(state=None, adapter: InputAdapter | None = None):
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd == '/слова':
+                report = core.build_self_report()
+                for label, words in [('Минус', report.negative_tokens), ('Плюс', report.positive_tokens)]:
+                    print(label)
+                    if not words:
+                        print('  —')
+                    for word in words:
+                        entry = core.lexicon.entries[word]
+                        print(f'  {word} expected_delta={entry.expected_delta:+.3f} heat={entry.heat:.2f}')
                 continue
             if cmd == '/опыт':
                 print(render_self_report(core.build_self_report()))
@@ -92,7 +102,8 @@ def chat(state=None, adapter: InputAdapter | None = None):
             print(f'[стенд] {sid} trust={v.trust_level:.3f} mode={v.mode} intent={v.intent} '
                   f'allow_speech={v.allow_speech} used={core.memory.used} '
                   f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
-                  f'energy={core.energy:.2f} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
+                  f'energy={core.energy:.2f} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
+                  f'lex={len(core.lexicon)}/{core.lexicon.capacity} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
                   f'prev_delta={delta} pruned={brain["pruned"]}')
             if text:
                 print(text)

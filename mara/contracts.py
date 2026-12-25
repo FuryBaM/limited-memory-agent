@@ -90,3 +90,7 @@ class SelfReport:
     selectivity_ratio: float = 0.
     avg_energy: float = 1.
     encounters: int = 0
+    assoc_count: int = 0
+    assoc_capacity: int = 500
+    negative_tokens: tuple[str, ...] = ()
+    positive_tokens: tuple[str, ...] = ()

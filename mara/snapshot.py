@@ -15,15 +15,16 @@ from .memory import Speaker, projection
 
 from . import legacy
 from .signals import valid_context
+from .lexicon import Association, CAPACITY, BANDS, valid_token
 
-VERSION = 16
+VERSION = 17
 
 
 def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def save(m, field, path):
+def save(m, field, path, lexicon):
     path = Path(path)
     def layer(table):
         # Preserve insertion order for ties during eviction.
@@ -47,6 +48,12 @@ def save(m, field, path):
         data['field']['pruned'] = field.pruned
     else:
         data['version'] = 14
+    if data['version'] == VERSION:
+        if lexicon or any(isinstance(k, tuple) and k[-1] in BANDS
+                          for k, _, _ in data['field']['parameters']):
+            data['assoc'] = [[token, asdict(entry)] for token, entry in lexicon.entries.items()]
+        else:
+            data['version'] = 16
     data['checksum'] = sha256(encode(data)).hexdigest()
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
@@ -92,6 +99,9 @@ def restore(cls, data):
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if version >= 17:
+        extra.add('assoc')
+        require(type(data['assoc']) is list and len(data['assoc']) <= CAPACITY)
     require(set(data) == extra | {
         'version', 'limit', 'clock', 'peak', 'seeds', 'speakers', 'fast', 'archive', 'checksum'})
     integer(data['limit'], 1, 200)
@@ -151,6 +161,17 @@ def restore(cls, data):
     if version >= 13:
         restore_field(core.field, data['field'], version)
         require(core.field.encounters <= m.clock)
+    if version >= 17:
+        for token, state in data['assoc']:
+            require(valid_token(token) and token not in core.lexicon.entries)
+            require(type(state) is dict and set(state) == {f.name for f in fields(Association)})
+            entry = Association(**state)
+            integer(entry.hits, 1, m.clock)
+            integer(entry.signed_hits, 0, entry.hits)
+            for value, lo, hi in ((entry.heat, 0, 100), (entry.expected_delta, -2, 2),
+                                  (entry.variance, 0, 4), (entry.consistency, -1, 1)):
+                require(type(value) in (int, float) and lo <= value <= hi)
+            core.lexicon._entries[token] = entry
     return core
 
 
@@ -187,7 +208,11 @@ def restore_field(field, data, version):
         context, action, state = row
         require(action in EFFORT)
         if version >= 16 and type(context) is list:
-            require(valid_context(context))
+            if version >= 17 and len(context) == 6 and context[-1] in BANDS:
+                require('*' not in context and valid_context(context[:4])
+                        and re.fullmatch('[0-9a-f]{32}', context[4]))
+            else:
+                require(valid_context(context))
             context = tuple(context)
         else:
             require(re.fullmatch('[0-9a-f]{32}', context))

@@ -1,6 +1,7 @@
-"""Offline Russian clause analysis. Only grammatical categories leave this module."""
+"""Offline Russian clause analysis. Neutral grammar, signal bands and bounded tokens."""
 import re
 from typing import Any
+from .lexicon import tokenize
 
 _WORD = re.compile(r'[а-я]+')
 _QUOTE = re.compile(r'«([^»]*)»|"([^"]*)"|„([^“]*)“|“([^”]*)”')
@@ -8,7 +9,7 @@ _LINK = re.compile(r'\b(?:но|однако|зато|при\s+этом|прос�
 # Keep embedded complements (кто, кому, благодаря кому...) with their governor.
 _BOUNDARY = re.compile(
     rf'(?:[,;:]?\s*{_LINK.pattern}'
-    r'|;|,\s*(?!\s|пожалуйста\b|кто\b|что\b|как\b|кому\b|благодаря\b|от\s+кого\b)'
+    r'|;|,\s*(?!\s|кто\b|что\b|как\b|кому\b|благодаря\b|от\s+кого\b)'
     r'|\b(?:и|а)\s+(?=я\b|ты\b|вы\b|он[аи]?\b))\s*')
 _REPORT = re.compile(r'\b(?:сказал[аи]?|говорил[аи]?|говорит|говорят|сообщил[аи]?|написал[аи]?)\b\s*[:,]?\s*(?:что\b|:)')
 _DUTY = re.compile(r'долж(?:ен|на|ны|но)|обязан(?:а|ы|о)?|долг(?:а|ом)?|обязанност(?:ь|и|ей)')
@@ -54,14 +55,13 @@ def _clause(words, act, contrast):
     imperative = any(_IMPERATIVE.fullmatch(w) for w in words)
     if act == 'assertion' and imperative:
         act = 'imperative'
-    polite = bool({'пожалуйста', 'спасибо', 'благодарю'}.intersection(words))
     third = bool({'он', 'она', 'они'}.intersection(words))
     addressed = bool(_SECOND.intersection(words)) or imperative
     actor = 'other' if act == 'quote' or (third and 'я' not in words) else 'speaker'
     target = 'self' if addressed or not _THIRD.intersection(words) else 'other'
     facts = dict(speech_act=act, actor=actor, target=target, contrast=contrast,
                  hierarchy_ref=_hierarchy(words),
-                 tone='respectful' if polite else 'imperative' if imperative else 'neutral')
+                 tone='imperative' if imperative else 'neutral')
     subject = None
     auxiliary = None
     first_object = bool({'меня', 'нас', 'мне', 'нам'}.intersection(words))
@@ -165,6 +165,7 @@ class StructuralInputAdapter(ClauseParser):
         unseen = re.search(r'\b(?:неизвест\w*|незнаком\w*|впервые|необыч\w*|нов(?:ый|ое|ая|ые))\b', phrase)
         shifting = change or contrast or clash or unseen
         facts.update(
+            tokens=tokenize(text),
             surprise_band='high' if clash or change or unseen else 'mid' if contrast else 'low',
             contradiction='sharp' if clash else 'mild' if contrast else 'none',
             repetition='high' if repeated else 'low' if shifting or len(words) > 7 else 'mid',

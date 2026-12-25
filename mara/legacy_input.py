@@ -14,6 +14,10 @@ def topic(text):
     return next((name for name, pattern in _TOPICS.items() if pattern.search(text)), 'general')
 
 
+def parenthetical(text):
+    # Compatibility approximation for an imperative with a detached modifier.
+    return bool(re.fullmatch(r'\s*\w+,\s*\w+[.!?]*\s*', text))
+
 
 class LegacyStructuralInputAdapter(ClauseParser):
     __slots__ = ()
@@ -21,5 +25,9 @@ class LegacyStructuralInputAdapter(ClauseParser):
     def extract(self, text):
         result = super().extract(text)
         if result:
+            first = result['clauses'][0]
+            if parenthetical(text) and first['speech_act'] == 'imperative':
+                result['speech_act'] = 'imperative'
+                result['tone'] = first['tone'] = 'respectful'
             result['domain'] = topic(' '.join(text.lower().replace('ё', 'е').split()))
         return result
