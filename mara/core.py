@@ -2,6 +2,7 @@
 from secrets import token_hex
 from threading import RLock
 
+from .context import contextual_features
 from .contracts import BrocaImpulse, ObservationInput, identity
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
@@ -77,7 +78,7 @@ class SocialCore:
             if obs.channel == 'feedback':
                 nodes = s.pending[1]
             else:
-                nodes = m.project(sid, obs.features)
+                nodes = m.project(sid, contextual_features(obs.features))
             # One outstanding action per speaker. Any new turn supersedes it.
             s.pending = None
             m.clock += 1

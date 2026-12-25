@@ -1,6 +1,10 @@
-"""Small offline Russian feature extractor for interactive experiments."""
+"""Input contract, structural parser and compatibility stub for V11 clients."""
 import re
 from typing import Any, Protocol
+
+from .structure import StructuralInputAdapter
+
+__all__ = ["InputAdapter", "StructuralInputAdapter", "StubTextAdapter"]
 
 
 class InputAdapter(Protocol):

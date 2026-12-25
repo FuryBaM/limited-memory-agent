@@ -1,6 +1,6 @@
-"""V11 local chat and legacy V10 evaluation fixtures."""
+"""V12 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
-from mara.adapter import InputAdapter, StubTextAdapter
+from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
 
 from mara import SocialCore, ObservationInput, respond
@@ -26,7 +26,7 @@ def packet(sid, scenario, rng):
 def chat(state=None, adapter: InputAdapter | None = None):
     path = Path(state) if state else None
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
-    adapter = adapter if adapter is not None else StubTextAdapter()
+    adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
     print('/кто ID   /сеанс   /исход benefit harm   /сохранить   /выход')
     try:
