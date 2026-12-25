@@ -1,4 +1,4 @@
-"""V18 local chat and legacy V10 evaluation fixtures."""
+"""V19 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
@@ -110,7 +110,7 @@ def chat(state=None, adapter: InputAdapter | None = None):
                   f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
                   f'energy={core.energy:.2f} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
                   f'lex={len(core.lexicon)}/{core.lexicon.capacity} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
-                  f'habit={core.habits.dominant()} prev_delta={delta} pruned={brain["pruned"]}')
+                  f'habit={core.habits.dominant()} prev_delta={delta}({v.delta_reason}) pruned={brain["pruned"]}')
             if text:
                 print(text)
     except (EOFError, KeyboardInterrupt):

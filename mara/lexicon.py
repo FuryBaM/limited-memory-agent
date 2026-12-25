@@ -45,7 +45,9 @@ class Association:
         self.hits += 1
         rate = max(.12, 1 / self.hits)
         diff = delta - self.expected_delta
-        self.expected_delta += rate * diff
+        # Zero or a smaller loss cannot wash out prior negative evidence.
+        if delta > 0 or diff < 0:
+            self.expected_delta += rate * diff
         self.variance = (1-rate) * (self.variance + rate * diff**2)
         sign = (delta > 0) - (delta < 0)
         if sign:

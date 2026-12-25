@@ -41,3 +41,11 @@ def valid_context(row):
     return (all(x in choices for x, choices in zip(filled, VALUES))
             and tuple(row[:4]) in {key[:4] for key, _ in projections(filled, 1., 1.)}
             and (len(row) == 4 or '*' not in row))
+
+
+class ChannelState(dict):
+    """Observable simulator state. A transition records a successful world step.
+
+    Plain feature dictionaries, including the same four bands in a text
+    request, carry no such guarantee.
+    """

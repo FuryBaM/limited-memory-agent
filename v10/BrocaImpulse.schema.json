@@ -11,6 +11,8 @@
     "reason_nodes": {"type":"array", "items":{"type":"string"}},
     "counterfactuals": {"type":"array", "items":{"type":"string"}},
     "tone": {"enum":["neutral","calm_firm","cold","snappy","dismissive"]},
+    "prev_delta": {"type":["number","null"]},
+    "delta_reason": {"enum":["neutral","payoff","drain","load_drop","boundary_fail"]},
     "trust_level": {"type":"number","minimum":0,"maximum":1}
   },
   "oneOf": [

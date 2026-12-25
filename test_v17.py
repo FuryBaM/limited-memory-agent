@@ -69,9 +69,10 @@ class CultureTests(unittest.TestCase):
             self.assertEqual(normal.diagnostics('B')['trust'], ablated.diagnostics('B')['trust'])
 
     def test_mixed_outcomes(self):
-        c = SocialCore(seed=7)
+        c = SocialCore(seed=7, regen=.16)
         for i in range(120):
-            c.process(packet('это просто давай ' + ('таблица' if i%6 else 'новый пример')))
+            c.process(packet('это просто давай ' + ('таблица' if i%5 else 'противоречие')))
+            c.process(packet('Сравнили числа, всё совпало.'))
         for token in ('это', 'просто', 'давай'):
             entry = c.lexicon.entries[token]
             self.assertGreater(entry.variance, .01)
@@ -81,15 +82,15 @@ class CultureTests(unittest.TestCase):
         self.assertEqual(c.field.assoc_band, 'neutral')
 
     def test_reversal_on_dialogue_alone(self):
-        c = SocialCore(seed=7)
+        c = SocialCore(seed=7, regen=.16)
         repeat(c, 'хули')
         old = c.build_self_report()
         self.assertEqual(old.negative_tokens, ('хули',))
         self.assertIn('хули', render_self_report(old))
         actions = []
         for _ in range(60):
-            actions.append(c.process(packet('хули', 'C')).intent)
-            c.process(packet('новый пример', 'C'))
+            actions.append(c.process(packet('хули противоречие', 'C')).intent)
+            c.process(packet('Сверили цифры, всё совпало', 'C'))
         self.assertEqual(actions[0], 'pushback')
         self.assertIn('reply', actions[-10:])
         self.assertGreater(c.lexicon.entries['хули'].expected_delta, 0.)

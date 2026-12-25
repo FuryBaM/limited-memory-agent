@@ -2,6 +2,7 @@
 from dataclasses import dataclass, asdict, field
 from typing import Any, Literal
 from math import isfinite
+from .signals import ChannelState
 
 
 def unit(v):
@@ -32,7 +33,7 @@ class ObservationInput:
                 raise ValueError('missing action_token')
         elif self.action_token is not None:
             raise ValueError('non-feedback requires null action_token')
-        if type(self.features) is not dict or not all(type(k) is str for k in self.features):
+        if type(self.features) not in (dict, ChannelState) or not all(type(k) is str for k in self.features):
             raise ValueError('expected a feature object')
         if self.channel != 'feedback' and self.benefit is None and self.harm is None:
             return
@@ -54,6 +55,8 @@ class BrocaImpulse:
     counterfactuals: list[str]
     tone: Literal['neutral','calm_firm','cold','snappy','dismissive']
     trust_level: float
+    delta_reason: str = 'neutral'
+    prev_delta: float | None = None
 
     def __post_init__(self):
         valid = {'ACT':('reply','refuse','unknown','pushback','brush_off'), 'PROBE':('probe',),
@@ -68,6 +71,11 @@ class BrocaImpulse:
             if type(nodes) is not list or not all(type(n) is str for n in nodes):
                 raise ValueError('expected a list of strings')
         unit(self.trust_level)
+        if self.delta_reason not in ('neutral', 'payoff', 'drain', 'load_drop', 'boundary_fail'):
+            raise ValueError('invalid outcome reason')
+        if self.prev_delta is not None and (type(self.prev_delta) not in (int, float)
+                                            or not isfinite(self.prev_delta)):
+            raise ValueError('invalid previous delta')
 
     def to_dict(self):
         return asdict(self)

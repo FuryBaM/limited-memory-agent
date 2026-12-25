@@ -11,7 +11,8 @@ from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
 from . import legacy, snapshot
-from .signals import AXES, read_signal
+from .signals import AXES, ChannelState, read_signal
+from .outcome import Baseline
 
 
 def impulse(mode,intent,trust,reasons,changes=()):
@@ -26,6 +27,7 @@ class SocialCore:
         self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
+        self._last_dialogue = None
         self._lock = RLock()
 
     @property
@@ -159,7 +161,14 @@ class SocialCore:
             m.scratch = 1
             m.check()
             try:
+                dialogue = signal is not None and not isinstance(obs.features, ChannelState)
+                if dialogue:
+                    self._switch(sid)
                 result = self._turn(obs,s,nodes,signal,tokens)
+                if dialogue and s.pending_turn:
+                    s.pending_turn = replace(s.pending_turn, baseline=Baseline(
+                        self.energy, s.trust, self.field.assoc_score,
+                        self.field.profile_value(signal, sid)))
                 if signal is not None:
                     # A guarded probe is a short utterance. Other non-field
                     # decisions in this path are silent safety gates.
@@ -170,7 +179,26 @@ class SocialCore:
             if result.allow_speech and obs.channel != 'feedback':
                 s.pending = token_hex(16), nodes
             m.check()
-            return result
+            return replace(result, delta_reason=self.field.delta_reason,
+                           prev_delta=self.field.prev_delta)
+
+    def _credit(self, speaker):
+        trace = speaker.pending_turn
+        self.lexicon.settle(trace.tokens, self.field.prev_delta)
+        if not self.field.frozen:
+            self.habits.settle(trace.habits, self.field.prev_delta)
+        speaker.pending_turn = None
+
+    def _switch(self, sid):
+        previous = self.memory.speakers.get(self._last_dialogue)
+        self._last_dialogue = sid
+        if not previous or previous is self.memory.speakers[sid]:
+            return
+        trace = previous.pending_turn
+        if trace and trace.baseline and trace.action != 'engage':
+            self.field.settle_signal(trace, None, 0., None, switched=True)
+            self._credit(previous)
+            previous.pending = None
 
     @staticmethod
     def _signature(obs, nodes):
@@ -207,24 +235,11 @@ class SocialCore:
             s.harm += .24*(h-s.harm)
             s.benefit += .24*(b-s.benefit)
         signature = self._signature(o, nodes) if query and signal is None else None
-        if s.pending_turn is not None:
-            if isinstance(s.pending_turn.signature, tuple):
-                if signal is not None or not query:
-                    self.field.settle_signal(s.pending_turn, signal, h, None if query else b)
-            else:
-                if query:
-                    mismatch = self.field.transition_error(s.pending_turn, signature)
-                    if mismatch is not None:
-                        s.surprise += .35 * (mismatch - s.surprise)
-                self.field.settle(s.pending_turn, h, s.surprise, None if query else b,
-                                  signature=signature, safe=bool(active) and h < .15 and b > .55)
-            if self.field.prev_delta is not None:
-                self.lexicon.settle(s.pending_turn.tokens, self.field.prev_delta)
-                if not self.field.frozen:
-                    self.habits.settle(s.pending_turn.habits, self.field.prev_delta)
-            s.pending_turn = None
-        self.field.assoc_score = self.lexicon.score(tokens)
-        self.field.assoc_band = assoc_band(self.field.assoc_score)
+        trace = s.pending_turn
+        if trace and not isinstance(trace.signature, tuple) and query:
+            mismatch = self.field.transition_error(trace, signature)
+            if mismatch is not None:
+                s.surprise += .35 * (mismatch - s.surprise)
         if s.locked:
             return impulse('QUARANTINE','none',s.trust,['session.locked'],['new_session'])
 
@@ -249,6 +264,26 @@ class SocialCore:
             s.trust *= 1-.55*loss
         elif safe:
             s.trust += .16*(1-s.trust)
+        # Compare with trust after observing the new risk, before learning
+        # its predecessor's words or selecting another action.
+        if trace:
+            if isinstance(trace.signature, tuple):
+                if signal is not None or not query:
+                    friction = self.lexicon.score(tokens)
+                    self.field.assoc_band = assoc_band(friction)
+                    self.field.settle_signal(trace, signal, h, None if query else b,
+                                             trust=s.trust, friction=friction,
+                                             profile=self.field.profile_value(signal, sid)
+                                             if trace.baseline and signal else 0.)
+                else:
+                    s.pending_turn = None
+            else:
+                self.field.settle(trace, h, s.surprise, None if query else b,
+                                  signature=signature, safe=bool(active) and h < .15 and b > .55)
+            if s.pending_turn:
+                self._credit(s)
+        self.field.assoc_score = self.lexicon.score(tokens)
+        self.field.assoc_band = assoc_band(self.field.assoc_score)
         if s.cold and s.streak>=6 and s.trust>=.70:
             s.cold = False
         shock = h>=.85 and (o.channel=='feedback' or not active)

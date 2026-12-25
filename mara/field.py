@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 from .legacy import domain_key  # V15 import compatibility
 from .signals import projections
+from .outcome import Baseline, dialogue_return
 from .contracts import SelfReport, unit
 
 EFFORT = MappingProxyType(dict(engage=.16, pushback=.05, brush_off=.05, refuse=.10, silence=0.))
@@ -37,6 +38,7 @@ class Trace:
     recovery: float = 0.
     tokens: tuple[str, ...] = ()
     habits: tuple[str, ...] = ()
+    baseline: Baseline | None = None
 
     @property
     def signature(self):
@@ -62,6 +64,7 @@ class PlasticField:
         unit(regen)
         self.regen = regen
         self.last_action = self.last_zone = self.prev_delta = None
+        self.delta_reason = 'neutral'
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
 
@@ -78,13 +81,14 @@ class PlasticField:
         return TOTAL_LIMIT - len(self._zones['active'])
 
     def diagnostics(self):
-        return dict(assoc_score=self.assoc_score, assoc_band=self.assoc_band,
+        return dict(delta_reason=self.delta_reason, assoc_score=self.assoc_score, assoc_band=self.assoc_band,
                     energy=self.energy, active=len(self.active), plastic=len(self.plastic), pruned=self.pruned,
                     plastic_capacity=self.plastic_capacity, prev_delta=self.prev_delta,
                     action=self.last_action, zone=self.last_zone)
 
     def tick(self):
         self.last_action = self.last_zone = self.prev_delta = None
+        self.delta_reason = 'neutral'
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
         for table in self._zones.values():
@@ -179,7 +183,7 @@ class PlasticField:
             if safe and trace.risk < .15 and signature != trace.signature:
                 delta += .5
             rate = .4 if abs(delta) >= .15 else .032
-        net = self.prev_delta = delta - trace.effort_cost
+        net = self._net(trace, delta)
         if self.frozen:
             return
         for key in trace.keys:
@@ -221,7 +225,7 @@ class PlasticField:
         votes = {}
         candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
         if tokens:
-            candidates += (('pushback', .08),)
+            candidates = (('pushback', .10), *candidates)
             personal = (*signal, digest(sid), self.assoc_band)
         if protected:
             candidates = (('refuse', .38),)
@@ -231,6 +235,7 @@ class PlasticField:
                 continue
             votes_by_zone = {'plastic': 0., 'active': 0.}
             keys = []
+            unseen = 0.
             for context, share in parts:
                 key = context, action
                 keys.append(key)
@@ -240,6 +245,7 @@ class PlasticField:
                     bonus = .55 * p.age / (p.age + 110) / (1 + p.heat)
                     votes_by_zone[p.zone] += share * (p.weight + bonus)
                 else:
+                    unseen += share
                     votes_by_zone['plastic'] += share * initial
             if tokens:
                 # Inherit the world prediction. Personal updates never rewrite it.
@@ -255,10 +261,10 @@ class PlasticField:
             # of one short response is the reference point.
             if cost:
                 score += self.assoc_score * 6 * (cost - EFFORT['brush_off'])
-            if action == 'pushback':
-                # The first cheap challenge is exploratory. Subsequent votes
-                # rely more heavily on this person's own measured outcomes.
-                score -= (.06 if p else .26) * self.assoc_score
+            # Under friction explore untried, inexpensive responses. Once
+            # tried, only their measured return competes with resting.
+            if tokens and p is None and cost:
+                score += max(0., -self.assoc_score) * unseen * (EFFORT['engage'] - cost)
             votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
         action = max(votes, key=lambda a: votes[a][0])
         _, keys, initial, self.last_zone = votes[action]
@@ -268,16 +274,37 @@ class PlasticField:
         recovery = min(1. - self.energy, REST + self.regen) if action == 'silence' else 0.
         return Trace(keys, action, risk, surprise, recovery, tokens)
 
-    def settle_signal(self, trace, signal, risk, benefit):
-        # Measure movement on the same input stream before selecting the next action.
-        if benefit is not None:
-            change = benefit - risk
-        else:
-            change = .7 * (signal != trace.signature) + trace.risk - risk
-        if trace.action == 'silence' and benefit is None:
-            # Rest restores energy, but is no evidence in favour of a word.
-            change = 0. if trace.tokens else trace.recovery
+    def profile_value(self, signal, sid):
+        # Only exact active support counts. Cold vestiges and broad wildcard
+        # projections cannot pay for a turn. Personal weights stay personal.
+        contexts = (signal, (*signal, digest(sid), self.assoc_band))
+        return max((p.weight * p.heat / (1 + p.heat)
+                    for k in contexts if (p := self.active.get((k, 'engage')))
+                    and p.weight > 0), default=0.)
+
+    def _net(self, trace, change):
         net = self.prev_delta = change - trace.effort_cost
+        if trace.action == 'engage':
+            self.delta_reason = 'payoff' if net > 0 else 'drain'
+        else:
+            self.delta_reason = 'load_drop' if net > 0 else 'boundary_fail'
+        return net
+
+    def settle_signal(self, trace, signal, risk, benefit, *, trust=1., friction=0.,
+                      profile=0., switched=False):
+        if switched:
+            # Another speaker occupies the next turn instead of continued load.
+            change = EFFORT['engage']
+        elif benefit is not None:
+            change = benefit - risk
+        elif trace.baseline is not None:
+            change = dialogue_return(trace, signal, risk, trust, friction, profile, self.energy)
+        elif trace.action == 'silence':
+            change = trace.recovery
+        else:
+            # V16 physical channels advance only on successful intervention.
+            change = .7 * (signal != trace.signature) + trace.risk - risk
+        net = self._net(trace, change)
         if self.frozen:
             return
         for key in trace.keys:
@@ -285,7 +312,9 @@ class PlasticField:
             if p is None or (p.zone == 'plastic' and self.plastic_frozen):
                 continue
             p.age = 0
-            p.weight += .23 * (net - p.weight)
+            # An established active prior takes more than one miss to unlearn.
+            support = trace.baseline.profile if trace.baseline and trace.action == 'engage' else 0.
+            p.weight += .23 / (1 + support / EFFORT['engage']) * (net - p.weight)
             if net > 0:
                 p.heat = min(12., p.heat + min(1., .55 + net))
             else:

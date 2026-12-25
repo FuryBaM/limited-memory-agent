@@ -3,7 +3,7 @@ from collections import Counter
 from random import Random
 
 from .contracts import ObservationInput, unit
-from .signals import AXES
+from .signals import AXES, ChannelState
 from .world_v15 import WorldEnv, grow  # V15 API
 
 
@@ -53,7 +53,7 @@ class EmergentWorldEnv:
     def observe(self):
         ch = self.channel
         signal = self.patterns[ch][self._position[ch]]
-        return ObservationInput(ch, features=dict(zip(AXES, signal)))
+        return ObservationInput(ch, features=ChannelState(zip(AXES, signal)))
 
     def step(self, action):
         if action not in ('engage','brush_off','pushback','refuse','silence'):
