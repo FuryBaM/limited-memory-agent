@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from heapq import nsmallest
 from dual_v9 import Cell
+from .field import Trace
 
 # Ordinary observations with support, never commands or patterns over raw text.
 SEEDS = {
@@ -27,6 +28,8 @@ class Speaker:
     archive_error: float = 0.
     surprise: float = 0.
     turns: int = 0
+    last_context: str | None = None
+    trace: Trace | None = None
     pending: tuple[str, tuple] | None = None
 
 

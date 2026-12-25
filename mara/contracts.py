@@ -49,20 +49,20 @@ class ObservationInput:
 class BrocaImpulse:
     allow_speech: bool
     mode: Literal['ACT','PROBE','SILENCE','QUARANTINE']
-    intent: Literal['reply','refuse','unknown','probe','none']
+    intent: Literal['reply','refuse','unknown','pushback','brush_off','probe','none']
     reason_nodes: list[str]
     counterfactuals: list[str]
-    tone: Literal['neutral','calm_firm','cold']
+    tone: Literal['neutral','calm_firm','cold','snappy','dismissive']
     trust_level: float
 
     def __post_init__(self):
-        valid = {'ACT':('reply','refuse','unknown'), 'PROBE':('probe',),
+        valid = {'ACT':('reply','refuse','unknown','pushback','brush_off'), 'PROBE':('probe',),
                  'SILENCE':('none',), 'QUARANTINE':('none',)}
         if self.intent not in valid.get(self.mode,()):
             raise ValueError('invalid mode/intent')
         if self.allow_speech is not (self.intent!='none'):
             raise ValueError('invalid speech gate')
-        if self.tone not in ('neutral','calm_firm','cold'):
+        if self.tone not in ('neutral','calm_firm','cold','snappy','dismissive'):
             raise ValueError('invalid tone')
         for nodes in (self.reason_nodes,self.counterfactuals):
             if type(nodes) is not list or not all(type(n) is str for n in nodes):

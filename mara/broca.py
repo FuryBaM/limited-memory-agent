@@ -10,6 +10,10 @@ VOCAB = MappingProxyType({
 
 
 def render(intent, tone, reason_nodes, counterfactuals):
+    if (intent, tone) == ('pushback', 'snappy'):
+        return 'Хватит. Закроем тему.'
+    if (intent, tone) == ('brush_off', 'dismissive'):
+        return 'Давай о другом.'
     if intent == 'refuse':
         if 'contradiction=1' in reason_nodes:
             return 'Я не соглашусь. В предложении есть противоречие.'

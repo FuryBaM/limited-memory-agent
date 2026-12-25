@@ -1,3 +1,4 @@
+from .field import PlasticField
 from .contracts import ObservationInput, BrocaImpulse
 from .core import SocialCore
 from .broca import render

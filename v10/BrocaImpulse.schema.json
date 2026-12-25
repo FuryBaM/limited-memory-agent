@@ -7,14 +7,14 @@
   "properties": {
     "allow_speech": {"type":"boolean"},
     "mode": {"enum":["ACT", "PROBE", "SILENCE", "QUARANTINE"]},
-    "intent": {"enum":["reply", "refuse", "unknown", "probe", "none"]},
+    "intent": {"enum":["reply", "refuse", "unknown", "pushback", "brush_off", "probe", "none"]},
     "reason_nodes": {"type":"array", "items":{"type":"string"}},
     "counterfactuals": {"type":"array", "items":{"type":"string"}},
-    "tone": {"enum":["neutral","calm_firm","cold"]},
+    "tone": {"enum":["neutral","calm_firm","cold","snappy","dismissive"]},
     "trust_level": {"type":"number","minimum":0,"maximum":1}
   },
   "oneOf": [
-    {"properties":{"mode":{"const":"ACT"},"intent":{"enum":["reply","refuse","unknown"]},"allow_speech":{"const":true}}},
+    {"properties":{"mode":{"const":"ACT"},"intent":{"enum":["reply","refuse","unknown","pushback","brush_off"]},"allow_speech":{"const":true}}},
     {"properties":{"mode":{"const":"PROBE"},"intent":{"const":"probe"},"allow_speech":{"const":true}}},
     {"properties":{"mode":{"enum":["SILENCE","QUARANTINE"]},"intent":{"const":"none"},"allow_speech":{"const":false}}}
   ]

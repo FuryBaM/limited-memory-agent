@@ -4,24 +4,27 @@ from threading import RLock
 
 from .context import contextual_features
 from .contracts import BrocaImpulse, ObservationInput, identity
+from .field import PlasticField, digest
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
 from . import snapshot
 
 
 def impulse(mode,intent,trust,reasons,changes=()):
-    tone = {'refuse':'calm_firm','reply':'neutral','unknown':'neutral'}.get(intent,'cold')
+    tone = {'pushback': 'snappy', 'brush_off': 'dismissive', 'refuse': 'calm_firm',
+            'reply': 'neutral', 'unknown': 'neutral'}.get(intent, 'cold')
     return BrocaImpulse(intent!='none',mode,intent,list(reasons),list(changes),tone,trust)
 
 
 class SocialCore:
-    def __init__(self,limit=200,seeds=None):
+    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False):
+        self.field = PlasticField(seed, frozen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
         self._lock = RLock()
 
     def save(self, path):
         with self._lock:
-            snapshot.save(self.memory, path)
+            snapshot.save(self.memory, self.field, path)
 
     @classmethod
     def load(cls, path):
@@ -55,6 +58,7 @@ class SocialCore:
         with self._lock:
             s = self.memory.speakers[speaker_id]
             s.pending = None
+            s.trace = None
             if s.locked:
                 s.locked = False
                 s.cold = True
@@ -71,6 +75,7 @@ class SocialCore:
             s = m.speakers.get(sid)
             if obs.channel == 'feedback' and self.action_token(sid) != obs.action_token:
                 raise ValueError('invalid, stale or foreign action_token')
+            self.field.tick()
             if s is None:
                 if not m.room(3):
                     return impulse('SILENCE','none',0.,['capacity'])
@@ -120,6 +125,9 @@ class SocialCore:
             s.surprise += .35*(max(ef,ea)-s.surprise)
             s.harm += .24*(h-s.harm)
             s.benefit += .24*(b-s.benefit)
+        if s.trace is not None:
+            self.field.settle(s.trace, h, s.surprise, None if query else b)
+            s.trace = None
         if s.locked:
             return impulse('QUARANTINE','none',s.trust,['session.locked'],['new_session'])
 
@@ -166,10 +174,30 @@ class SocialCore:
             causes = [f'{name}={v}' for (name,v),c in active
                       if any(cell and cell.n >= 6 and cell.harm > .70
                              for cell in (c, m.priors.get((name,v))))]
-            return impulse('ACT','refuse',s.trust,causes+['harm'],['lower_predicted_harm'])
-        if s.trust<.70 or gain*s.trust-2*risk<=.1 or (not query and s.harm>.28):
+            return self._choose(o, s, nodes, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
+        # Lack of benefit alone must not block a low-risk trial: a different
+        # action can still work. Keep the V12 gates for trust and genuine danger.
+        low_utility = gain*s.trust-2*risk<=.1
+        if s.trust<.70 or (low_utility and (not query or risk>=.15)) or (not query and s.harm>.28):
             return impulse('SILENCE','none',s.trust,reasons+['risk','trust'],
                            ['predictable_safe_contact','lower_predicted_harm'])
         if not active:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
-        return impulse('ACT','reply',s.trust,reasons)
+        return self._choose(o, s, nodes, 'engage', h, reasons)
+
+    def _choose(self, obs, s, nodes, default, risk, reasons, changes=()):
+        if obs.benefit is not None:  # V10 passive observation, no action to train
+            intent = 'reply' if default == 'engage' else default
+            return impulse('ACT', intent, s.trust, reasons, changes)
+        structure = {k: obs.features[k] for k in
+                     ('speech_act', 'actor', 'target', 'tone', 'contrast')
+                     if type(obs.features.get(k)) in (str, bool)}
+        base = digest(obs.speaker_id, sorted(nodes), structure)
+        detail = digest(base, int(s.trust*3), int(s.surprise*3), base == s.last_context)
+        s.last_context = base
+        s.trace = self.field.choose((base, detail), default, risk, s.surprise)
+        action = s.trace.action
+        if action == 'silence':
+            return impulse('SILENCE', 'none', s.trust, reasons)
+        intent = 'reply' if action == 'engage' else action
+        return impulse('ACT', intent, s.trust, reasons, changes)
