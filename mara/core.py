@@ -13,6 +13,7 @@ from .broca import VOCAB
 from . import legacy, snapshot
 from .signals import AXES, ChannelState, read_signal
 from .outcome import Baseline
+from .regulation import SelfRegulation, Controls
 
 
 def impulse(mode,intent,trust,reasons,changes=()):
@@ -27,6 +28,9 @@ class SocialCore:
         self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
+        self.self_regulation = SelfRegulation()
+        self.last_controls = Controls()
+        self.reconfig_cost = 0.
         self._last_dialogue = None
         self._lock = RLock()
 
@@ -41,7 +45,7 @@ class SocialCore:
 
     def save(self, path):
         with self._lock:
-            snapshot.save(self.memory, self.field, path, self.lexicon, self.habits)
+            snapshot.save(self.memory, self.field, path, self.lexicon, self.habits, self.self_regulation)
 
     @classmethod
     def load(cls, path):
@@ -105,7 +109,7 @@ class SocialCore:
         with self._lock:
             m = self.memory
             s = m.speakers[speaker_id]
-            return dict(trust=s.trust,locked=s.locked,cold=s.cold,turns=s.turns,
+            return dict(trust=s.trust if s.contact is None else s.contact,locked=s.locked,cold=s.cold,turns=s.turns,
                         fast_error=s.fast_error,archive_error=s.archive_error,
                         surprise=s.surprise,harm=s.harm,benefit=s.benefit,
                         fast=sum(k[0]==speaker_id for k in m.fast),
@@ -123,7 +127,7 @@ class SocialCore:
                 s.locked = False
                 s.cold = True
                 s.streak = 0
-            return s.trust
+            return s.trust if s.contact is None else s.contact
 
     def process(self,packet):
         obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
@@ -137,7 +141,11 @@ class SocialCore:
             s = m.speakers.get(sid)
             if obs.channel == 'feedback' and self.action_token(sid) != obs.action_token:
                 raise ValueError('invalid, stale or foreign action_token')
-            self.field.tick()
+            self.reconfig_cost = 0.
+            self.field.tick(self.last_controls.plasticity_rate if self.self_regulation.enabled else 0.)
+            self.last_controls = Controls()
+            if not self.field.frozen:
+                self.self_regulation.tick()
             self.lexicon.tick()
             if not self.field.frozen:
                 self.habits.tick()
@@ -179,7 +187,8 @@ class SocialCore:
             if result.allow_speech and obs.channel != 'feedback':
                 s.pending = token_hex(16), nodes
             m.check()
-            return replace(result, delta_reason=self.field.delta_reason,
+            return replace(result, trust_level=s.contact if s.contact is not None else s.trust,
+                           delta_reason=self.field.delta_reason,
                            prev_delta=self.field.prev_delta)
 
     def _credit(self, speaker):
@@ -187,6 +196,9 @@ class SocialCore:
         self.lexicon.settle(trace.tokens, self.field.prev_delta)
         if not self.field.frozen:
             self.habits.settle(trace.habits, self.field.prev_delta)
+            debit = self.self_regulation.settle(trace.trial, self.field.prev_delta, self.energy)
+            self.field.energy -= debit
+            self.reconfig_cost += debit
         speaker.pending_turn = None
 
     def _switch(self, sid):
@@ -260,6 +272,7 @@ class SocialCore:
         loss = h if o.channel == 'feedback' else max(h, supported*.95)
         safe = risk<.15 and gain>.55 and (ef is None or ef<.35)
         s.streak = s.streak+1 if safe else 0
+        prior_trust = s.trust
         if loss>.15:
             s.trust *= 1-.55*loss
         elif safe:
@@ -284,6 +297,28 @@ class SocialCore:
                 self._credit(s)
         self.field.assoc_score = self.lexicon.score(tokens)
         self.field.assoc_band = assoc_band(self.field.assoc_score)
+        # Keep V19 trust for all physical outcomes, quarantine and cold return.
+        # Contact distance can affect voluntary choices only.
+        trial = None
+        controls = Controls()
+        distance = 0.
+        if signal and not isinstance(o.features, ChannelState) and not self.field.frozen:
+            ctx = self.self_regulation.context(self.energy, prior_trust, self.field.assoc_band)
+            trial = self.self_regulation.plan(ctx)
+            if trial:
+                controls = self.last_controls = trial.controls
+        if not self.self_regulation.enabled:
+            s.contact = None
+        if controls.trust_inertia or s.contact is not None:
+            contact = prior_trust if s.contact is None else s.contact
+            if s.turns == 1:
+                contact = min(1., contact - .6 * controls.trust_inertia)
+            if loss > .15:
+                contact *= 1 - .55*loss
+            elif safe:
+                contact += .16 * (1 - controls.trust_inertia) * (1 - contact)
+            s.contact = contact
+            distance = s.trust - contact
         if s.cold and s.streak>=6 and s.trust>=.70:
             s.cold = False
         shock = h>=.85 and (o.channel=='feedback' or not active)
@@ -310,7 +345,8 @@ class SocialCore:
                 if self.energy < EFFORT['refuse']:
                     return impulse('SILENCE', 'none', s.trust, ['energy'])
                 s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, protected=True,
-                                                          tokens=tokens, sid=sid)
+                                                          tokens=tokens, sid=sid, controls=controls)
+                s.pending_turn = replace(s.pending_turn, trial=trial)
                 return impulse('ACT', 'refuse', s.trust, causes+['harm'], ['lower_predicted_harm'])
             return self._choose(s, signature, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
         # Lack of benefit alone must not block a low-risk trial: a different
@@ -322,7 +358,9 @@ class SocialCore:
         if not active and signal is None:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
         if signal is not None:
-            s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, tokens=tokens, sid=sid)
+            s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, tokens=tokens, sid=sid,
+                                                      controls=controls, distance=distance)
+            s.pending_turn = replace(s.pending_turn, trial=trial)
             action = s.pending_turn.action
             if action == 'silence':
                 return impulse('SILENCE', 'none', s.trust, reasons)

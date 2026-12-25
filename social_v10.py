@@ -1,5 +1,6 @@
-"""V19 local chat and legacy V10 evaluation fixtures."""
+"""V20 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
+from mara.regulation import AXES as REGULATORS
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
 
@@ -45,7 +46,7 @@ def chat(state=None, adapter: InputAdapter | None = None):
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /слова   /речь   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = input(f'{sid}> ').strip()
@@ -59,6 +60,21 @@ def chat(state=None, adapter: InputAdapter | None = None):
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd == '/я':
+                reg = core.self_regulation
+                trust = core.memory.speakers[sid].trust if sid in core.memory.speakers else .9
+                association = core.field.assoc_band if sid in core.memory.speakers else 'neutral'
+                ctx = reg.context(core.energy, trust, association)
+                current = reg.effective(ctx)
+                print(f'Саморегуляция {len(reg)}/100  stress={reg.stress}  перестроек={reg.changes}')
+                for axis in REGULATORS:
+                    print(f'{axis:16} {getattr(current, axis):+.3f}')
+                print('контекст | ось | offset | heat | n')
+                hot = sorted(reg.slots.items(), key=lambda item: -item[1].heat)
+                for (context, axis), slot in hot[:10]:
+                    print(f'{"/".join(context)} | {axis} | {slot.offset:+.2f} | '
+                          f'{slot.heat:.3f} | {slot.observations}')
                 continue
             if cmd == '/речь':
                 rows = sorted(core.habits.weights(), key=lambda row: -row[2])
@@ -110,7 +126,9 @@ def chat(state=None, adapter: InputAdapter | None = None):
                   f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
                   f'energy={core.energy:.2f} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
                   f'lex={len(core.lexicon)}/{core.lexicon.capacity} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
-                  f'habit={core.habits.dominant()} prev_delta={delta}({v.delta_reason}) pruned={brain["pruned"]}')
+                  f'habit={core.habits.dominant()} prev_delta={delta}({v.delta_reason}) pruned={brain["pruned"]} '
+                  f'stress={core.self_regulation.stress} self=guard:{core.last_controls.energy_guard:+.2f},'
+                  f'shift:{core.last_controls.stress_shift:+.2f} cost={core.reconfig_cost:.3f}')
             if text:
                 print(text)
     except (EOFError, KeyboardInterrupt):

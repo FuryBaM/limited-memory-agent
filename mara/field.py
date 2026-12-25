@@ -6,6 +6,7 @@ from types import MappingProxyType
 
 from .legacy import domain_key  # V15 import compatibility
 from .signals import projections
+from .regulation import Controls, Trial
 from .outcome import Baseline, dialogue_return
 from .contracts import SelfReport, unit
 
@@ -39,6 +40,7 @@ class Trace:
     tokens: tuple[str, ...] = ()
     habits: tuple[str, ...] = ()
     baseline: Baseline | None = None
+    trial: Trial | None = None
 
     @property
     def signature(self):
@@ -86,7 +88,7 @@ class PlasticField:
                     plastic_capacity=self.plastic_capacity, prev_delta=self.prev_delta,
                     action=self.last_action, zone=self.last_zone)
 
-    def tick(self):
+    def tick(self, plasticity=0.):
         self.last_action = self.last_zone = self.prev_delta = None
         self.delta_reason = 'neutral'
         self.assoc_score = 0.
@@ -94,7 +96,7 @@ class PlasticField:
         for table in self._zones.values():
             for p in table.values():
                 p.age += 1
-                p.heat *= .995
+                p.heat *= .995 ** (1 + plasticity)
 
     @staticmethod
     def _rank(param):
@@ -220,7 +222,7 @@ class PlasticField:
         self.skipped += int(action in ('silence', 'brush_off'))
         self.energy_sum += self.energy
 
-    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None):
+    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None, controls=Controls(), distance=0.):
         parts = projections(signal, self.energy, trust)
         votes = {}
         candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
@@ -265,6 +267,13 @@ class PlasticField:
             # tried, only their measured return competes with resting.
             if tokens and p is None and cost:
                 score += max(0., -self.assoc_score) * unseen * (EFFORT['engage'] - cost)
+            if not protected:
+                if cost:
+                    score -= controls.energy_guard * (1 - self.energy) + distance
+                if action == 'silence':
+                    score -= 2 * controls.stress_shift
+                elif action != 'engage':
+                    score += controls.stress_shift / (1 + (p.heat if p else 0.))
             votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
         action = max(votes, key=lambda a: votes[a][0])
         _, keys, initial, self.last_zone = votes[action]
@@ -314,7 +323,8 @@ class PlasticField:
             p.age = 0
             # An established active prior takes more than one miss to unlearn.
             support = trace.baseline.profile if trace.baseline and trace.action == 'engage' else 0.
-            p.weight += .23 / (1 + support / EFFORT['engage']) * (net - p.weight)
+            rate = 1 + trace.trial.controls.plasticity_rate if trace.trial else 1.
+            p.weight += .23 * rate / (1 + support / EFFORT['engage']) * (net - p.weight)
             if net > 0:
                 p.heat = min(12., p.heat + min(1., .55 + net))
             else:

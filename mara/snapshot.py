@@ -13,7 +13,7 @@ from .contracts import identity, unit
 from .field import ACTIVE_LIMIT, DEFAULT_REGEN, EFFORT, TOTAL_LIMIT, Parameter
 from .memory import Speaker, projection
 
-from . import legacy
+from . import legacy, regulation
 from .signals import valid_context
 from .lexicon import Association, CAPACITY, BANDS, valid_token
 from .habits import LIMIT, Habit, valid_key
@@ -25,7 +25,7 @@ def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def save(m, field, path, lexicon, habits):
+def save(m, field, path, lexicon, habits, regulator):
     path = Path(path)
     def layer(table):
         # Preserve insertion order for ties during eviction.
@@ -35,7 +35,7 @@ def save(m, field, path, lexicon, habits):
     data = dict(version=VERSION, limit=m.limit, clock=m.clock, peak=m.peak,
                 seeds=[[*node, c.benefit, c.harm] for node, c in m.priors.items()],
                 speakers={sid: {f.name: getattr(s, f.name) for f in fields(Speaker)
-                                if f.name not in ('pending', 'pending_turn', 'recent_replies')} for sid, s in m.speakers.items()},
+                                if f.name not in ('pending', 'pending_turn', 'recent_replies', 'contact')} for sid, s in m.speakers.items()},
                 fast=layer(m.fast), archive=layer(m.archive))
     data['field'] = dict(seed=field.seed, frozen=field.frozen, plastic_frozen=field.plastic_frozen, parameters=[
         [context, action, asdict(param)]
@@ -60,6 +60,15 @@ def save(m, field, path, lexicon, habits):
             data['assoc'] = [[token, asdict(entry)] for token, entry in lexicon.entries.items()]
         else:
             data['version'] = 16
+    # Version the independent extension without renumbering memory/field formats.
+    if regulator or regulator.changes or not regulator.enabled:
+        data['self_regulation'] = dict(
+            version=20, enabled=regulator.enabled, streak=regulator.streak,
+            changes=regulator.changes,
+            slots=[[ctx, axis, asdict(slot)] for (ctx, axis), slot in regulator.slots.items()])
+        for sid, speaker in m.speakers.items():
+            if speaker.contact is not None:
+                data['speakers'][sid]['contact'] = speaker.contact
     data['checksum'] = sha256(encode(data)).hexdigest()
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
@@ -105,6 +114,15 @@ def restore(cls, data):
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if 'self_regulation' in data:
+        extra.add('self_regulation')
+        block = data['self_regulation']
+        require(type(block) is dict and set(block) == {'version','enabled','streak','changes','slots'})
+        integer(block['version'], 20, 20)
+        require(type(block['enabled']) is bool)
+        integer(block['streak'], 0, 8)
+        integer(block['changes'], 0, data['clock'])
+        require(type(block['slots']) is list and len(block['slots']) <= regulation.LIMIT)
     if version >= 18:
         extra.update(('habits', 'habits_frozen'))
         require(type(data['habits']) is list and len(data['habits']) <= LIMIT)
@@ -139,6 +157,10 @@ def restore(cls, data):
     for sid, state in data['speakers'].items():
         identity(sid)
         excluded = {'pending', 'pending_turn', 'recent_replies'}
+        if 'self_regulation' not in data or 'contact' not in state:
+            excluded.add('contact')
+        else:
+            unit(state['contact'])
         if version < 13:
             excluded.add('last_context')
         require(type(state) is dict and set(state) == {f.name for f in fields(Speaker)} - excluded)
@@ -192,7 +214,29 @@ def restore(cls, data):
             require(type(habit.score) in (int, float) and -4 <= habit.score <= 4)
             require(type(habit.heat) in (int, float) and 0 <= habit.heat <= 20)
             core.habits._entries[key] = habit
+    if 'self_regulation' in data:
+        restore_regulation(core.self_regulation, data['self_regulation'], m.clock)
     return core
+
+
+def restore_regulation(regulator, block, clock):
+    regulator.streak = block['streak']
+    regulator.enabled = block['enabled']
+    regulator.changes = block['changes']
+    bands = regulation.BANDS, regulation.STRESS, regulation.BANDS, regulation.ASSOC
+    for ctx, axis, row in block['slots']:
+        require(type(ctx) is list and len(ctx) == 4 and all(x in b for x,b in zip(ctx, bands)))
+        key = tuple(ctx), axis
+        require(axis in regulation.BOUNDS and key not in regulator.slots)
+        require(type(row) is dict and set(row) == {f.name for f in fields(regulation.Slot)})
+        slot = regulation.Slot(**row)
+        integer(slot.observations, 1, clock)
+        integer(slot.last_probe, -1, 1)
+        integer(slot.evidence, -1, 1)
+        lo, hi = regulation.BOUNDS[axis]
+        require(type(slot.offset) in (int,float) and lo <= slot.offset <= hi)
+        require(type(slot.heat) in (int,float) and 0 <= slot.heat <= 20)
+        regulator._slots[key] = slot
 
 
 def restore_field(field, data, version):

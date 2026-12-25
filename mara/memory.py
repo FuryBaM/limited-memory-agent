@@ -19,6 +19,7 @@ SEEDS = {
 @dataclass(slots=True)
 class Speaker:
     trust: float = .9
+    contact: float | None = None
     locked: bool = False
     cold: bool = False
     streak: int = 0

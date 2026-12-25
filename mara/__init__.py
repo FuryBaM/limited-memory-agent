@@ -1,3 +1,4 @@
+from .regulation import SelfRegulation
 from .lexicon import AssociativeLexicon
 from .field import PlasticField
 from .contracts import ObservationInput, BrocaImpulse, SelfReport, SpeechPlan
