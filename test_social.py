@@ -114,8 +114,8 @@ class SocialTests(unittest.TestCase):
         self.core.process(pressure())
         self.assertEqual(respond(self.core,normal(),render)[1],'')
         render.assert_not_called()
-        respond(self.core,normal('B'),render)
-        render.assert_called_once_with('reply','neutral')
+        rendered,_ = respond(self.core,normal('B'),render)
+        render.assert_called_once_with('reply','neutral',tuple(rendered.reason_nodes),())
 
     def test_new_feature_needs_contrast(self):
         def event(value,b):

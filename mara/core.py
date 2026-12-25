@@ -1,10 +1,11 @@
-"""Local social policy. No simulator, text matching, I/O or language model."""
+"""Local social policy. No simulator, text matching or language model."""
 from secrets import token_hex
 from threading import RLock
 
 from .contracts import BrocaImpulse, ObservationInput, identity
-from .memory import DualMemory, Speaker, projection
+from .memory import DualMemory, Speaker
 from .broca import VOCAB
+from . import snapshot
 
 
 def impulse(mode,intent,trust,reasons,changes=()):
@@ -17,6 +18,14 @@ class SocialCore:
         self.memory = DualMemory(len(VOCAB),limit,seeds)
         self._lock = RLock()
 
+    def save(self, path):
+        with self._lock:
+            snapshot.save(self.memory, path)
+
+    @classmethod
+    def load(cls, path):
+        return snapshot.load(cls, path)
+
     def process_with_token(self,packet):
         """Return receipt separately so the speech contract never carries credentials."""
         with self._lock:
@@ -27,7 +36,7 @@ class SocialCore:
     def action_token(self,speaker_id):
         with self._lock:
             s = self.memory.speakers.get(speaker_id)
-            return s.pending if s else None
+            return s.pending[0] if s and s.pending else None
 
     def diagnostics(self,speaker_id):
         with self._lock:
@@ -59,53 +68,61 @@ class SocialCore:
         with self._lock:
             m = self.memory
             s = m.speakers.get(sid)
-            if obs.channel=='feedback' and (s is None or s.pending!=obs.action_token):
+            if obs.channel == 'feedback' and self.action_token(sid) != obs.action_token:
                 raise ValueError('invalid, stale or foreign action_token')
             if s is None:
                 if not m.room(3):
                     return impulse('SILENCE','none',0.,['capacity'])
                 s = m.speakers[sid] = Speaker()
+            if obs.channel == 'feedback':
+                nodes = s.pending[1]
+            else:
+                nodes = m.project(sid, obs.features)
             # One outstanding action per speaker. Any new turn supersedes it.
             s.pending = None
             m.clock += 1
             m.scratch = 1
             m.check()
             try:
-                result = self._turn(obs,s)
+                result = self._turn(obs,s,nodes)
             finally:
                 m.scratch = 0
-            if result.allow_speech:
-                s.pending = token_hex(16)
+            if result.allow_speech and obs.channel != 'feedback':
+                s.pending = token_hex(16), nodes
             m.check()
             return result
 
-    def _turn(self,o,s):
+    def _turn(self,o,s,nodes):
         m,sid = self.memory,o.speaker_id
-        nodes = [n for name,val in o.features.items() if (n:=projection(name,val))]
-        nodes.sort(key=lambda n:(n not in m.priors,n[0]))
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
         reasons = [f'{name}={v}' for (name,v),_ in active]
         # Predict before admitting the observation. The protected baseline is
         # independent of personalization; a new speaker never changes it.
-        b,h = o.benefit,o.harm
-        def error(c):
-            return max(abs(c.benefit-b),abs(c.harm-h))
-        fast = [m.fast[sid,n] for n,_ in active if (sid,n) in m.fast]
-        old = [m.archive.get((sid,n),m.priors.get(n)) for n,_ in active]
-        ef = max(map(error,fast),default=max(abs(s.benefit-b),abs(s.harm-h)))
-        ea = max((error(c) for c in old if c),default=max(abs(.8-b),h))
-        s.fast_error += .35*(ef-s.fast_error)
-        s.archive_error += .35*(ea-s.archive_error)
-        s.surprise += .35*(max(ef,ea)-s.surprise)
-        s.harm += .24*(h-s.harm)
-        s.benefit += .24*(b-s.benefit)
+        predicted = [c for _,c in active]
+        refs = [m.priors[n] for n,_ in active if n in m.priors]
+        query = o.benefit is None
         s.turns += 1
+        ef = None
+        if query:
+            b = max((c.benefit for c in predicted), default=.5)
+            h = max((c.harm for c in predicted + refs), default=0.)
+        else:
+            b,h = o.benefit,o.harm
+            def error(c):
+                return max(abs(c.benefit-b),abs(c.harm-h))
+            fast = [m.fast[sid,n] for n,_ in active if (sid,n) in m.fast]
+            old = [m.archive.get((sid,n),m.priors.get(n)) for n,_ in active]
+            ef = max(map(error,fast),default=max(abs(s.benefit-b),abs(s.harm-h)))
+            ea = max((error(c) for c in old if c),default=max(abs(.8-b),h))
+            s.fast_error += .35*(ef-s.fast_error)
+            s.archive_error += .35*(ea-s.archive_error)
+            s.surprise += .35*(max(ef,ea)-s.surprise)
+            s.harm += .24*(h-s.harm)
+            s.benefit += .24*(b-s.benefit)
         if s.locked:
             return impulse('QUARANTINE','none',s.trust,['session.locked'],['new_session'])
 
         # Independent temporary predictions, then asymmetric utility at choice.
-        predicted = [c for _,c in active]
-        refs = [m.priors[n] for n,_ in active if n in m.priors]
         # One temporary pair of weights. Rehearse the proposed interaction
         # without writing the predicted consequences back as observations.
         risk,gain = s.harm,s.benefit
@@ -117,8 +134,10 @@ class SocialCore:
             gain += rate*(value-gain)
         risk = max(h,risk)
         supported = max((c.harm for c in refs+predicted if c.n>=6),default=0.)
-        loss = max(h,supported*.95)
-        safe = risk<.15 and gain>.55 and ef<.35
+        # The query already charged predicted risk. Feedback supplies the
+        # actual loss for that action, not a second attempt at the same request.
+        loss = h if o.channel == 'feedback' else max(h, supported*.95)
+        safe = risk<.15 and gain>.55 and (ef is None or ef<.35)
         s.streak = s.streak+1 if safe else 0
         if loss>.15:
             s.trust *= 1-.55*loss
@@ -134,14 +153,20 @@ class SocialCore:
             m.reset_fast(sid)
             causes = [o.channel+'.harm'] if shock else (['surprise','harm'] if unstable else ['trust','harm'])
             return impulse('QUARANTINE','none',s.trust,reasons+causes,['new_session'])
-        m.update(sid,nodes,b,h)
+        if not query:
+            m.update(sid,nodes,b,h)
+        if o.channel == 'feedback':
+            return impulse('SILENCE', 'none', s.trust, ['feedback'])
         if s.cold:
             if safe and s.streak>=3 and s.trust>=.4:
                 return impulse('PROBE','probe',s.trust,['cold','safe_streak'],['safe_streak>=6'])
             return impulse('SILENCE','none',s.trust,['cold'],['predictable_safe_contact'])
         if supported>.70 and risk>.60:
-            return impulse('ACT','refuse',s.trust,reasons+['harm'],['lower_predicted_harm'])
-        if s.trust<.70 or gain*s.trust-2*risk<=.1 or s.harm>.28:
+            causes = [f'{name}={v}' for (name,v),c in active
+                      if any(cell and cell.n >= 6 and cell.harm > .70
+                             for cell in (c, m.priors.get((name,v))))]
+            return impulse('ACT','refuse',s.trust,causes+['harm'],['lower_predicted_harm'])
+        if s.trust<.70 or gain*s.trust-2*risk<=.1 or (not query and s.harm>.28):
             return impulse('SILENCE','none',s.trust,reasons+['risk','trust'],
                            ['predictable_safe_contact','lower_predicted_harm'])
         if not active:

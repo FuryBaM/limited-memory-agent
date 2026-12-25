@@ -1,5 +1,5 @@
 """Wire contracts. No normalization of arbitrary user text."""
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from typing import Any, Literal
 from math import isfinite
 
@@ -17,23 +17,27 @@ def identity(s):
 @dataclass(frozen=True, slots=True)
 class ObservationInput:
     speaker_id: str
-    channel: Literal['feedback','passive']
-    action_token: str | None
-    features: dict[str, Any]
-    benefit: float
-    harm: float
+    channel: Literal['query','feedback','passive'] = 'query'
+    action_token: str | None = None
+    features: dict[str, Any] = field(default_factory=dict)
+    benefit: float | None = None
+    harm: float | None = None
 
     def __post_init__(self):
         identity(self.speaker_id)
-        if self.channel not in ('feedback','passive'):
+        if self.channel not in ('query','feedback','passive'):
             raise ValueError('invalid channel')
         if self.channel=='feedback':
             if type(self.action_token) is not str or not self.action_token.strip():
                 raise ValueError('missing action_token')
         elif self.action_token is not None:
-            raise ValueError('passive requires null action_token')
+            raise ValueError('non-feedback requires null action_token')
         if type(self.features) is not dict or not all(type(k) is str for k in self.features):
             raise ValueError('expected a feature object')
+        if self.channel != 'feedback' and self.benefit is None and self.harm is None:
+            return
+        if self.channel == 'query':
+            raise ValueError('query cannot contain outcomes')
         unit(self.benefit)
         unit(self.harm)
 

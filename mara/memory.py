@@ -1,5 +1,6 @@
 """One budget for protected priors, learned projections and speaker records."""
 from dataclasses import dataclass, replace
+from heapq import nsmallest
 from dual_v9 import Cell
 
 # Ordinary observations with support, never commands or patterns over raw text.
@@ -26,7 +27,7 @@ class Speaker:
     archive_error: float = 0.
     surprise: float = 0.
     turns: int = 0
-    pending: str | None = None
+    pending: tuple[str, tuple] | None = None
 
 
 def projection(name,value):
@@ -80,6 +81,26 @@ class DualMemory:
         for k in list(self.fast):
             if k[0]==sid:
                 del self.fast[k]
+
+    def project(self, sid, features):
+        """Bound receipt payloads even when the input contains arbitrary noise."""
+        known = []
+
+        def novel():
+            for name, value in features.items():
+                if name in ('text', 'raw', 'raw_text'):
+                    continue
+                node = projection(name, value)
+                if node is None:
+                    continue
+                if node in self.priors or (sid,node) in self.fast or (sid,node) in self.archive:
+                    known.append(node)
+                else:
+                    yield node
+
+        extra = nsmallest(12, novel())
+        known.sort(key=lambda n: (n not in self.priors, n[0]))
+        return tuple(known + extra)
 
     def learned(self,sid,node):
         # A novel category must discriminate two repeatedly observed values

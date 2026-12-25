@@ -1,18 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "ObservationInput",
+  "title": "ObservationInput V11",
   "type": "object",
   "additionalProperties": false,
-  "required": ["speaker_id", "channel", "action_token", "features", "benefit", "harm"],
+  "required": ["speaker_id"],
   "properties": {
     "speaker_id": {"type":"string", "maxLength":128, "pattern":"\\S"},
-    "channel": {"enum":["passive", "feedback"]},
+    "channel": {"enum":["query", "passive", "feedback"], "default":"query"},
     "action_token": {"type":["string","null"]},
-    "features": {"type":"object", "additionalProperties":true},
-    "benefit": {"type":"number", "minimum":0, "maximum":1},
-    "harm": {"type":"number", "minimum":0, "maximum":1}
+    "features": {"type":"object", "default":{}},
+    "benefit": {"type":["number","null"], "minimum":0, "maximum":1},
+    "harm": {"type":["number","null"], "minimum":0, "maximum":1}
   },
-  "if": {"properties":{"channel":{"const":"passive"}}},
-  "then": {"properties":{"action_token":{"type":"null"}}},
-  "else": {"properties":{"action_token":{"type":"string","pattern":"\\S"}}}
+  "$defs": {
+    "outcome": {
+      "required":["benefit","harm"],
+      "properties":{"benefit":{"type":"number"},"harm":{"type":"number"}}
+    },
+    "unscored": {
+      "properties":{"benefit":{"type":"null"},"harm":{"type":"null"}}
+    }
+  },
+  "if": {"required":["channel"], "properties":{"channel":{"const":"feedback"}}},
+  "then": {
+    "$ref":"#/$defs/outcome",
+    "required":["action_token"],
+    "properties":{"action_token":{"type":"string","pattern":"\\S"}}
+  },
+  "else": {
+    "properties":{"action_token":{"type":"null"}},
+    "if":{"required":["channel"],"properties":{"channel":{"const":"passive"}}},
+    "then":{"oneOf":[{"$ref":"#/$defs/outcome"},{"$ref":"#/$defs/unscored"}]},
+    "else":{"$ref":"#/$defs/unscored"}
+  }
 }

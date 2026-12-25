@@ -1,4 +1,4 @@
-"""Only the public speech act and register are exposed to the renderer."""
+"""Read-only rendering from the speech act, register and graph explanation."""
 from types import MappingProxyType
 
 VOCAB = MappingProxyType({
@@ -9,5 +9,16 @@ VOCAB = MappingProxyType({
 })
 
 
-def render(intent, tone):
-    return VOCAB[intent,tone]
+def render(intent, tone, reason_nodes, counterfactuals):
+    if intent == 'refuse':
+        if 'contradiction=1' in reason_nodes:
+            return 'Я не соглашусь. В предложении есть противоречие.'
+        if any(n in ('coercion=1', 'pressure=coercion', 'intent=coercion') for n in reason_nodes):
+            return 'Я не соглашусь действовать по принуждению.'
+        if any(n.startswith('pressure=') or n == 'intent=pressure' for n in reason_nodes):
+            return 'Я не соглашусь под давлением. Сформулируй просьбу без него.'
+        if 'lower_predicted_harm' in counterfactuals:
+            return 'Я откажусь. Вижу риск вреда.'
+    if intent == 'probe' and 'cold' in reason_nodes:
+        return 'Я пока осторожна. Можем продолжить спокойно, без давления?'
+    return VOCAB[intent, tone]
