@@ -61,6 +61,10 @@ class DualV3(DualV2):
                 or len(self.short) > f or len(self.long.index) > a):
             raise RuntimeError('memory budget exceeded')
 
+    def compression_index(self):
+        slots = self.long.slots
+        return min(range(len(slots)), key=lambda j: rank(slots[j]))
+
     def expand_fast(self):
         if (not self.min_archive or self.expanded or len(self.short) < len(self.fast.slots)
                 or len(self.long.slots) <= self.min_archive or not self.toxic(self.long)
@@ -68,7 +72,7 @@ class DualV3(DualV2):
             return
         slots = self.long.slots
         if len(self.long.index) == len(slots):
-            i = min(range(len(slots)), key=lambda j: rank(slots[j]))
+            i = self.compression_index()
             cell = slots[i]
             del self.long.index[cell.state, cell.action]
             slots[i] = slots[-1]

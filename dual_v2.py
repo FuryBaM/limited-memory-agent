@@ -34,13 +34,14 @@ class Archive(Surprise):
 
 class DualV2(Dual):
     fast_sizes = (80, 100)
+    archive_type = Archive
 
     def __init__(self, seed, fast_size, *, fill_empty=True):
         self.fill_empty = fill_empty
         if fast_size not in self.fast_sizes:
             raise ValueError(f'expected fast slots in {self.fast_sizes}')
         self.fast = Fast(seed, True, fast_size)
-        self.long = Archive(seed + 1, False, 200 - fast_size)
+        self.long = self.archive_type(seed + 1, False, 200 - fast_size)
         # Canonicalize once outside both layers.
         self.fast.symmetry = self.long.symmetry = False
         self.short = self.fast.index

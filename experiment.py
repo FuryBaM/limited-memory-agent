@@ -114,6 +114,10 @@ class Memory:
         for state, action in trajectory:
             self.learn(state, action, reward)
 
+    def eviction_index(self):
+        cold = min(c.heat for c in self.slots)
+        return self.rng.choice([j for j, c in enumerate(self.slots) if c.heat == cold])
+
     def learn(self, board, action, reward):
         if not self.slots:
             return
@@ -130,9 +134,7 @@ class Memory:
             elif self.policy == 'random':
                 i = self.rng.randrange(len(self.slots))
             else:
-                cold = min(c.heat for c in self.slots)
-                i = self.rng.choice([j for j, c in enumerate(self.slots)
-                                     if c.heat == cold])
+                i = self.eviction_index()
             self.evictions += 1
             self.replaced.add(i)
             old = self.slots[i]
