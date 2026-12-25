@@ -1,0 +1,97 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V6 · Зелёный предмет</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f4ed;color:#173931;font:16px/1.55 system-ui,sans-serif}
+main{width:min(100% - 36px,950px);margin:3rem auto}h1{font:normal clamp(32px,5vw,54px)/1.1 Georgia,serif;margin:14px 0}
+p{margin:8px 0 20px}header,small{color:#42675d}header{font:bold 12px monospace;letter-spacing:.15em}
+nav,.columns{display:grid;gap:16px}nav{grid-template-columns:2fr 1fr 1fr;margin:2em 0 1em}.columns{grid-template-columns:1fr 1.4fr}
+section{background:white;border-radius:16px;padding:24px}label{font-size:14px;font-weight:600}
+select,button{padding:10px 12px;font:inherit;background:white;color:inherit;border:1px solid #abc0b5;border-radius:8px;cursor:pointer}
+select{margin-top:5px;width:100%}#traits label{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+#thing{width:82px;height:82px;margin:5px auto 20px;background:linear-gradient(135deg,#a2db70,#209966);box-shadow:0 9px 18px #19513927}
+#answer{background:#103f36;color:#f8fbf4}#answer small{color:#b3d8c6}h2{font:normal 32px Georgia;margin:.5em 0}
+#sentence{font-size:19px}#bar{height:10px;overflow:hidden;background:#39675a;border-radius:6px;margin:10px 0 20px}
+#fill{height:100%;background:#b6e582}button{background:#e2f6c7;margin:4px 6px 4px 0;color:#143622;border:0;font-size:14px}
+details{margin:18px 0}summary{cursor:pointer}pre{overflow:auto;padding:16px;background:white;border-radius:10px}
+@media(max-width:670px){main{margin:20px auto}.columns{grid-template-columns:1fr}nav{grid-template-columns:1fr 1fr}nav label:first-child{grid-column:span 2}}
+.concepts{margin-top:16px}#nodes{display:flex;gap:14px;flex-wrap:wrap;margin:14px 0}
+article{flex:1;min-width:180px;background:#f5f7f2;padding:15px;border-radius:10px}
+article strong{font:600 15px system-ui}article div{margin:6px 0 10px;color:#435f53;font-size:14px}
+table{width:100%;border-collapse:collapse;text-align:center;font-size:14px;font-variant-numeric:tabular-nums}
+td{padding:4px 2px;border-bottom:1px solid #e2e9de}tr.active{background:#c5ee9e;color:#193c20;font-weight:700}
+</style>
+<main>
+<header>V6 &nbsp; / &nbsp; ЛАБОРАТОРИЯ ПАМЯТИ</header>
+<h1>Как из признаков складывается решение</h1>
+<p>Зелёные предметы агент видит только в тесте. Поменяйте признак и проследите, как меняются коды выученных понятий.</p>
+<nav><label>Мир<select id="world"></select></label><label>Фаза<select id="phase"><option>A1</option><option>B</option><option>A2</option></select></label><label>Шаг в фазе<select id="step"></select></label></nav>
+<div class="columns"><section><div id="thing"></div><div id="traits"></div></section>
+<section id="answer" aria-live="polite"><small id="layer"></small><h2 id="decision"></h2><p id="sentence"></p>
+<small id="chance"></small><div id="bar"><div id="fill"></div></div><small id="support"></small>
+<p id="what"></p><div id="alternatives"></div><button id="speak" hidden>Озвучить</button></section></div>
+<section class="concepts"><header>ВЫУЧЕННЫЕ СВЯЗИ</header><div id="nodes"></div>
+<small>Номер класса — внутренняя метка. В таблицах подсвечен переход для выбранного предмета. Польза и вред оцениваются отдельно.</small></section>
+<details><summary>Что получает речевой модуль</summary><pre id="plan"></pre></details>
+<small>Снимки одной серии (seed 0). Выбор без исследования. В фазе B исходы меняются местами, A2 возвращает исходные правила. Показан прогноз, а не правильный ответ. Русскую фразу строит простой шаблон. Озвучивание доступно при наличии местного русского голоса.</small>
+</main>
+<script>
+const dataset=/*DATA*/[], el=id=>document.getElementById(id);
+const fields=['temperature','shape','surface','mass','sound'];
+const labels=['Температура','Форма','Поверхность','Масса','Звук'];
+const keys=['cold','hot','round','square','smooth','rough','light','heavy','quiet','loud'];
+const names=['холодный','горячий','круглый','квадратный','гладкий','шершавый','лёгкий','тяжёлый','тихий','громкий'];
+const scenes={triple:"Три признака",four:"Четыре признака",composite:"Смешанное правило",temperature:'Температура',shape:'Форма',interaction:'Два признака',noisy:'Температура с шумом',noise:'Случайный исход'};
+for(const [k,v] of Object.entries(scenes))el('world').add(new Option(v,k));
+for(const n of [...new Set(dataset.map(d=>d[2]))])el('step').add(new Option(n,n));
+el('step').selectedIndex=el('step').length-1;
+for(let i=0;i<5;i++){
+ const l=document.createElement('label'),s=document.createElement('select');l.textContent=labels[i];
+ s.id=fields[i];for(let j=0;j<2;j++)s.add(new Option(names[i*2+j],j));l.append(s);el('traits').append(l)}
+el('temperature').value='1';
+function drawNodes(program,x){
+ const area=el('nodes');area.replaceChildren();
+ if(!program.nodes){area.textContent='Подтверждённого правила пока нет.';return}
+ const label=i=>i<6?[...labels,'Цвет'][i]:'Узел '+(i-5);
+ if(!program.nodes.length){area.textContent='Достаточно одного признака — '+label(program.root).toLowerCase()+'.';return}
+ const codes=[...x,4];
+ const caption=(i,v)=>i<5?names[2*i+v]:i===5?['красный','оранжевый','синий','фиолетовый','зелёный'][v]:'класс '+v;
+ for(const n of program.nodes){
+  const card=document.createElement('article');
+  const heading=document.createElement('strong'),sub=document.createElement('div');
+  sub.textContent=label(n.left)+' + '+label(n.right);
+  const table=document.createElement('table');
+  for(const [a,b,k] of n.table){
+   const row=table.insertRow();
+   if(codes[n.left]===a&&codes[n.right]===b){row.className='active';codes[n.id]=k}
+   for(const text of [caption(n.left,a),caption(n.right,b),'→ '+k])row.insertCell().textContent=text
+  }
+  heading.textContent=label(n.id)+' · '+(codes[n.id]===undefined?'нет данных':'класс '+codes[n.id]);
+  card.append(heading,sub,table);area.append(card)
+ }
+}
+function show(){
+ const x=fields.map(k=>Number(el(k).value)),i=x.reduce((s,v)=>s*2+v,0);
+ const snapshot=dataset.find(d=>d[0]===el('world').value&&d[1]===el('phase').value&&d[2]===Number(el('step').value));
+ const p=snapshot[3][i];drawNodes(snapshot[4],x);
+ el('thing').style.borderRadius=x[1]?'10%':'50%';
+ el('layer').textContent=p.weight?(p.source==='fast'?'Быстрая память':'Архив'):'Нет подтверждённого правила';
+ el('decision').textContent=p.action==='touch'?'Прикоснусь':'Пропущу';
+ const reasons=Object.values(p.evidence).map(v=>names[keys.indexOf(v)]).join(' и ');
+ el('sentence').textContent=p.weight?'Предмет '+reasons+'. По моему опыту, '+(p.benefit>.5?'контакт скорее принесёт пользу.':p.benefit<.5?'контакт скорее навредит.':'исходы равновероятны.'):'У меня нет подходящего опыта для прогноза.';
+ el('chance').textContent='Оценка вероятности пользы при контакте — '+(p.benefit*100).toFixed(1)+'%';
+ el('fill').style.width=p.benefit*100+'%';
+ el('support').textContent='Вес наблюдений с учётом забывания — '+p.weight.toFixed(1);
+ el('what').textContent=p.contrast.length?'Какое изменение поменяет мой выбор?':'Изменение одного из доступных признаков не меняет мой выбор.';
+ el('alternatives').replaceChildren();
+ p.contrast.forEach(c=>{const b=document.createElement('button');b.textContent='Если он '+names[keys.indexOf(c.value)]+'?';b.onclick=()=>{el(c.field).value=keys.indexOf(c.value)%2;show()};el('alternatives').append(b)});
+ el('plan').textContent=JSON.stringify(p,null,2);
+}
+document.addEventListener('change',show);show();
+if('speechSynthesis' in window){
+ const synth=window.speechSynthesis;
+ function voice(){return synth.getVoices().find(v=>v.localService&&v.lang.startsWith('ru'))}
+ function check(){el('speak').hidden=!voice()}check();synth.onvoiceschanged=check;
+ el('speak').onclick=()=>{if(!voice())return;const u=new SpeechSynthesisUtterance(el('decision').textContent+'. '+el('sentence').textContent);u.voice=voice();u.lang='ru-RU';synth.cancel();synth.speak(u)}
+}
+</script></html>
