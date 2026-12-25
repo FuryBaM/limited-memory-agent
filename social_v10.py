@@ -1,5 +1,7 @@
-"""V22 local chat and legacy V10 evaluation fixtures."""
+"""V23 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
+from dataclasses import replace
+from mara import scale_brain
 from mara.frames import ACTIONS
 from mara.regulation import AXES as REGULATORS
 from mara.adapter import InputAdapter, StructuralInputAdapter
@@ -26,12 +28,12 @@ def packet(sid, scenario, rng):
     return ObservationInput(sid,'passive',None,features,b,h)
 
 
-def grow_session(path, steps, seed):
-    core = SocialCore.load(path) if path.exists() else SocialCore(seed=seed)
+def grow_session(path, steps, seed, core=None):
+    core = core or (SocialCore.load(path) if path.exists() else SocialCore(seed=seed))
     counts = grow_emergent(core, steps, seed)
     report = core.build_self_report()
     core.save(path)
-    print(f'[мир] steps={steps} seed={seed} active={report.active_count}/800 '
+    print(f'[мир] steps={steps} seed={seed} active={report.active_count}/{core.field.active_limit} '
           f'plastic={report.plastic_count}/{core.field.plastic_capacity} '
           f'energy={core.energy:.3f} selectivity_ratio={report.selectivity_ratio:.3f} '
           f'pruned={report.pruned_count} memory_peak={core.memory.peak}/200')
@@ -86,7 +88,7 @@ def show_people(core):
     rows = {}
     for (sid, action), slot in core.speaker_tactics.slots.items():
         rows.setdefault(sid, []).append((action, slot))
-    print(f'Тактики {len(core.speaker_tactics)}/64')
+    print(f'Тактики {len(core.speaker_tactics)}/{core.speaker_tactics.capacity}')
     for sid in sorted(rows, key=lambda k: -sum(s.heat for _, s in rows[k]))[:10]:
         ranked = sorted(rows[sid], key=lambda pair: -pair[1].expected_delta)
         for label, (action, s) in zip(('лучшее', 'худшее'), (ranked[0], ranked[-1])):
@@ -108,10 +110,10 @@ def show_language(language):
                   f"| {f.heat:.2f} | {f.uses}")
 
 
-def read_session(state, paths):
+def read_session(state, paths, core=None):
     if any(path.resolve() == state.resolve() for path in paths):
         raise ValueError('Файл состояния нельзя использовать как книгу')
-    core = SocialCore.load(state) if state.exists() else SocialCore()
+    core = core or (SocialCore.load(state) if state.exists() else SocialCore())
     language = core.broca_frames
     for path in paths:
         with path.open(encoding='utf-8-sig') as stream:
@@ -122,10 +124,10 @@ def read_session(state, paths):
     show_language(language)
 
 
-def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0.):
+def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None):
     buffer = bytearray()
     path = Path(state) if state else None
-    core = SocialCore.load(path) if path and path.exists() else SocialCore()
+    core = core or (SocialCore.load(path) if path and path.exists() else SocialCore())
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
     print('/кто ID   /сеанс   /опыт   /слова   /речь   /я   /люди   /язык   /тишина [n]   /исход benefit harm   /сохранить   /выход')
@@ -167,7 +169,7 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0.):
                 association = core.field.assoc_band if sid in core.memory.speakers else 'neutral'
                 ctx = reg.context(core.energy, trust, association)
                 current = reg.effective(ctx)
-                print(f'Саморегуляция {len(reg)}/100  stress={reg.stress}  перестроек={reg.changes}')
+                print(f'Саморегуляция {len(reg)}/{reg.capacity}  stress={reg.stress}  перестроек={reg.changes}')
                 for axis in REGULATORS:
                     print(f'{axis:16} {getattr(current, axis):+.3f}')
                 print('контекст | ось | offset | heat | n')
@@ -223,7 +225,7 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0.):
             delta = '-' if brain['prev_delta'] is None else f'{brain["prev_delta"]:+.2f}'
             print(f'[стенд] {sid} trust={v.trust_level:.3f} mode={v.mode} intent={v.intent} '
                   f'allow_speech={v.allow_speech} used={core.memory.used} '
-                  f'active={brain["active"]}/800 plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
+                  f'active={brain["active"]}/{core.field.active_limit} plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
                   f'energy={core.energy:.2f} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
                   f'lex={len(core.lexicon)}/{core.lexicon.capacity} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
                   f'habit={core.habits.dominant()} prev_delta={delta}({v.delta_reason}) pruned={brain["pruned"]} '
@@ -248,26 +250,53 @@ if __name__=='__main__':
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--state', type=Path)
     parser.add_argument('--idle-sec', type=float, default=0., help='Интервал тишины в секундах, 0 отключает таймер')
+    parser.add_argument('--backend', choices=('auto','py','cpp'), default='auto')
+    parser.add_argument('--export-tensors', type=Path)
+    parser.add_argument('--import-tensors', type=Path)
+    parser.add_argument('--scale', help='plastic=4096,self_reg=256,lexicon=1000,tactics=128,broca=1024')
     args = parser.parse_args()
     if not 0 <= args.idle_sec < float('inf'):
         parser.error('--idle-sec требует конечное неотрицательное число')
-    if args.read:
-        if not args.state:
-            parser.error('--read требует --state')
-        try:
-            read_session(args.state, args.read)
-        except (OSError, ValueError) as exc:
-            parser.error(str(exc))
-    elif args.grow is not None:
-        if not args.state:
-            parser.error('--grow требует --state для сохранения результата')
-        if args.grow < 0 or not 0 <= args.seed < 2**63:
-            parser.error('Ожидаются N >= 0 и 0 <= seed < 2**63')
-        try:
-            grow_session(args.state, args.grow, args.seed)
-        except (OSError, ValueError) as exc:
-            parser.error(str(exc))
-    elif args.chat:
-        chat(args.state, idle_sec=args.idle_sec)
-    else:
+    if not (args.read or args.chat or args.grow is not None or args.scale or args.export_tensors or args.import_tensors):
         parser.print_help()
+        parser.exit()
+    if (args.read or args.grow is not None) and not args.state:
+        parser.error('--read и --grow требуют --state')
+    if (args.import_tensors or args.scale) and not (args.state or args.export_tensors or args.chat):
+        parser.error('Укажите --state или --export-tensors')
+    if args.grow is not None and args.grow < 0:
+        parser.error('Ожидается N >= 0')
+    if args.export_tensors and args.state and args.export_tensors.resolve()==args.state.resolve():
+        parser.error('Укажите отдельный файл для экспорта')
+    if args.read and args.export_tensors and any(f.resolve()==args.export_tensors.resolve() for f in args.read):
+        parser.error('Файл книги нельзя перезаписать весами')
+    try:
+        if args.import_tensors:
+            core = SocialCore.import_tensors(args.import_tensors,backend=args.backend)
+        elif args.state and args.state.exists():
+            core = SocialCore.load(args.state,backend=args.backend)
+        else:
+            core = SocialCore(seed=args.seed,backend=args.backend)
+        if args.scale:
+            settings = {}
+            for piece in args.scale.split(','):
+                name,number = piece.split('=')
+                key = name.strip()+'_cap'
+                if key not in vars(type(core.scale)) or key in settings:
+                    raise ValueError('Неизвестный или повторный параметр масштаба')
+                settings[key] = int(number)
+            scale_brain(core,replace(core.scale,**settings))
+        if args.read:
+            read_session(args.state,args.read,core)
+        elif args.grow is not None:
+            grow_session(args.state,args.grow,args.seed,core)
+        elif args.chat:
+            chat(args.state,idle_sec=args.idle_sec,core=core)
+        elif args.state and (args.import_tensors or args.scale and not args.export_tensors):
+            core.save(args.state)
+        if args.export_tensors:
+            core.export_tensors(args.export_tensors)
+        if args.scale or args.import_tensors or args.export_tensors:
+            print(f'[стенд] backend={core.backend.name} {core.scale}')
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

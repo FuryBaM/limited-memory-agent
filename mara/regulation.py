@@ -1,4 +1,5 @@
 """Local policy experiments. Only scalar observations enter this module."""
+from .slots import columnar, Columns, Rows
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 
@@ -36,6 +37,7 @@ class Controls:
                 raise ValueError('control outside corridor')
 
 
+@columnar
 @dataclass(frozen=True, slots=True)
 class Slot:
     offset: float = 0.
@@ -55,7 +57,8 @@ class Trial:
 
 class SelfRegulation:
     def __init__(self):
-        self._slots = {}
+        self.capacity = LIMIT
+        self._slots = Rows(Columns(Slot, self.capacity))
         self.streak = 0
         self.changes = 0
         self.enabled = True
@@ -76,8 +79,7 @@ class SelfRegulation:
 
     def tick(self):
         if self.enabled:
-            for k, s in self._slots.items():
-                self._slots[k] = replace(s, heat=s.heat * .995)
+            self._slots.store.tick(.995)
 
     def effective(self, context):
         if not self.enabled:
@@ -127,8 +129,8 @@ class SelfRegulation:
             raise ValueError('invalid regulation trial')
         self.streak = max(0, min(8, self.streak + (1 if delta <= 0 else -1)))
         key = trial.context, trial.axis
-        if key not in self._slots and len(self) == LIMIT:
-            del self._slots[min(self._slots, key=lambda k: self._slots[k].heat)]
+        if key not in self._slots and len(self) == self.capacity:
+            del self._slots[self._slots.coldest()]
         old = self._slots.get(key, Slot())
         evidence = old.evidence
         offset = old.offset

@@ -7,15 +7,16 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from dual_v9 import Cell
+from .memory import Cell
+from .slots import BrainScale
 from .memory import SPEECH_RESERVE
 from .contracts import identity, unit
-from .field import ACTIVE_LIMIT, DEFAULT_REGEN, EFFORT, TOTAL_LIMIT, Parameter
+from .field import DEFAULT_REGEN, EFFORT, Parameter
 from .memory import Speaker, projection
 
 from . import legacy, regulation, tactics, idle
 from .signals import valid_context, VALUES
-from .lexicon import Association, CAPACITY, BANDS, valid_token
+from .lexicon import Association, BANDS, valid_token
 from .habits import LIMIT, Habit, valid_key
 
 VERSION = 18
@@ -26,8 +27,10 @@ def encode(data):
     return json.dumps(data, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
 
 
-def save(m, field, path, lexicon, habits, regulator, personal, silence, language):
-    path = Path(path)
+def pack(core):
+    m, field, lexicon, habits = core.memory, core.field, core.lexicon, core.habits
+    regulator, personal = core.self_regulation, core.speaker_tactics
+    silence, language = core.idle, core.broca_frames
     def layer(table):
         # Preserve insertion order for ties during eviction.
         return [[sid, *node, asdict(c)] for (sid, node), c in table.items()]
@@ -75,6 +78,14 @@ def save(m, field, path, lexicon, habits, regulator, personal, silence, language
     data['broca_frames'] = language.dump()
     for sid, s in m.speakers.items():
         data['speakers'][sid].update({k: getattr(s, k) for k in CONTACT_FIELDS})
+    if core.scale != BrainScale():
+        data['brain_scale'] = asdict(core.scale)
+    return data
+
+
+def save(core,path):
+    path = Path(path)
+    data = pack(core)
     data['checksum'] = sha256(encode(data)).hexdigest()
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
@@ -107,24 +118,27 @@ def node(name, value):
     return projection(name, value)
 
 
-def load(cls, path):
+def load(cls, path, backend='auto'):
     try:
         data = json.loads(Path(path).read_bytes(), object_pairs_hook=unique)
-        return restore(cls, data)
+        return restore(cls, data, backend)
     except (TypeError, KeyError, OverflowError, RecursionError, ValueError) as exc:
         raise ValueError(f'invalid SocialCore snapshot ({exc})') from exc
 
 
-def restore(cls, data):
+def restore(cls, data, backend='auto'):
     require(type(data) is dict)
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if 'brain_scale' in data:
+        extra.add('brain_scale')
+    scale = BrainScale(**data.get('brain_scale',{}))
     if 'broca_frames' in data:
         extra.add('broca_frames')
     if 'idle' in data or 'speaker_tactics' in data:
         extra.update(('idle', 'speaker_tactics'))
-        require(type(data['speaker_tactics']) is list and len(data['speaker_tactics']) <= tactics.LIMIT)
+        require(type(data['speaker_tactics']) is list and len(data['speaker_tactics']) <= scale.tactics_cap)
         keys = {f.name for f in fields(idle.IdleState)}
         if 'broca_frames' not in data:
             keys.remove('frame_id')
@@ -137,14 +151,14 @@ def restore(cls, data):
         require(type(block['enabled']) is bool)
         integer(block['streak'], 0, 8)
         integer(block['changes'], 0, data['clock'])
-        require(type(block['slots']) is list and len(block['slots']) <= regulation.LIMIT)
+        require(type(block['slots']) is list and len(block['slots']) <= scale.self_reg_cap)
     if version >= 18:
         extra.update(('habits', 'habits_frozen'))
         require(type(data['habits']) is list and len(data['habits']) <= LIMIT)
         require(type(data['habits_frozen']) is bool)
     if version >= 17:
         extra.add('assoc')
-        require(type(data['assoc']) is list and len(data['assoc']) <= CAPACITY)
+        require(type(data['assoc']) is list and len(data['assoc']) <= scale.lexicon_cap)
     require(set(data) == extra | {
         'version', 'limit', 'clock', 'peak', 'seeds', 'speakers', 'fast', 'archive', 'checksum'})
     integer(data['limit'], 1, 200)
@@ -166,7 +180,7 @@ def restore(cls, data):
         unit(h)
         seeds[node(name, value)] = b, h
     require(len(seeds) == len(data['seeds']))
-    core = cls(limit=data['limit'], seeds=seeds)
+    core = cls(limit=data['limit'], seeds=seeds,backend=backend,scale=scale)
     m = core.memory
     m.clock, m.peak = data['clock'], data['peak']
     for sid, state in data['speakers'].items():
@@ -331,7 +345,7 @@ def restore_field(field, data, version, previous_energy=None):
     field.plastic_frozen = data['plastic_frozen']
     field.seed, field.frozen = data['seed'], data['frozen']
     rows = data['parameters']
-    require(type(rows) is list and len(rows) <= TOTAL_LIMIT)
+    require(type(rows) is list and len(rows) <= field.capacity)
     for row in rows:
         require(type(row) is list and len(row) == 3)
         context, action, state = row
@@ -345,14 +359,17 @@ def restore_field(field, data, version, previous_energy=None):
             context = tuple(context)
         else:
             require(re.fullmatch('[0-9a-f]{32}', context))
-        require(type(state) is dict and set(state) == {'weight', 'heat', 'zone', 'age'})
+        require(type(state) is dict and set(state) in (
+            {'weight', 'heat', 'zone', 'age'},
+            {'weight', 'heat', 'zone', 'age','observations'}))
         p = Parameter(**state)
         integer(p.age)
+        integer(p.observations)
         require(type(p.weight) in (int, float) and -4 <= p.weight <= 4)
         require(type(p.heat) in (int, float) and 0 <= p.heat <= 12)
         require(p.zone in field._zones)
         if p.zone == 'active':
-            require(len(field.active) < ACTIVE_LIMIT)
+            require(len(field.active) < field.active_limit)
         elif version == 13:
             require(len(field.plastic) < 200)
         key = context, action

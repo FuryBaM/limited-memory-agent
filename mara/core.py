@@ -7,6 +7,8 @@ from secrets import token_hex
 from .context import contextual_features
 from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, SpeechPlan, identity
 from .field import DEFAULT_REGEN, EFFORT, PlasticField, digest
+from .slots import BrainScale, scale_brain
+from .tensor_backend import Backend
 from .memory import DualMemory, Speaker, SPEECH_RESERVE
 from .frames import BrocaFrames, SLOT
 from . import legacy, snapshot, idle, broca
@@ -23,7 +25,7 @@ def impulse(mode,intent,trust,reasons,changes=()):
 
 
 class SocialCore:
-    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN):
+    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN, backend='auto', scale=BrainScale()):
         self.habits = SpeechHabits(frozen)
         self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
@@ -36,6 +38,13 @@ class SocialCore:
         self.idle = idle.IdleState()
         self.broca_frames = BrocaFrames()
         self.broca_frames.frozen = frozen
+        self.backend = Backend(backend)
+        self.scale = BrainScale()
+        for table in (self.memory.fast, self.field._zones['active'], self.lexicon._entries,
+                      self.habits._entries, self.self_regulation._slots,
+                      self.speaker_tactics._slots, self.broca_frames._frames):
+            table.store.backend = self.backend
+        scale_brain(self,scale)
 
     def ingest_text(self, text):
         return self.broca_frames.ingest_text(text)
@@ -108,16 +117,28 @@ class SocialCore:
         self.field.delta_reason = reason
 
     def build_self_report(self) -> SelfReport:
-        return replace(self.field.report(), dominant_habit=self.habits.dominant(), assoc_count=len(self.lexicon),
+        return replace(self.field.report(), dominant_habit=self.habits.dominant(), plastic_limit=self.scale.plastic_cap, assoc_capacity=self.lexicon.capacity, assoc_count=len(self.lexicon),
                        negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
 
     def save(self, path):
-        snapshot.save(self.memory, self.field, path, self.lexicon, self.habits,
-                      self.self_regulation, self.speaker_tactics, self.idle, self.broca_frames)
+        if str(path).endswith('.safetensors'):
+            return self.export_tensors(path)
+        snapshot.save(self,path)
 
     @classmethod
-    def load(cls, path):
-        return snapshot.load(cls, path)
+    def load(cls, path, *, backend='auto'):
+        if str(path).endswith('.safetensors'):
+            return cls.import_tensors(path,backend=backend)
+        return snapshot.load(cls, path, backend)
+
+    def export_tensors(self,path):
+        from .weights import export
+        export(self,path)
+
+    @classmethod
+    def import_tensors(cls,path,*,backend='auto'):
+        from .weights import restore
+        return restore(cls,path,backend)
 
     def build_speech_plan(self, sid, decision):
         """Snapshot the current action in the synchronous turn loop."""

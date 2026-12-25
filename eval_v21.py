@@ -26,8 +26,8 @@ def solitude(name):
     return dict(events=events, energy=core.energy, stress=core.self_regulation.stress)
 
 
-def paired():
-    core = SocialCore(seed=42, regen=.16)
+def paired(backend='auto'):
+    core = SocialCore(seed=42, regen=.16, backend=backend)
     history = {'Угодник': [], 'Партнёр': []}
     for _ in range(150):
         for sid, actions in history.items():

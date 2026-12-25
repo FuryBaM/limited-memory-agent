@@ -48,7 +48,7 @@ def _experience(report):
         lines.append('Я пока не выбрала главное занятие.')
     for domain in report.rejected_domains:
         lines.append(f'На {seen[domain]} я стараюсь тратить меньше сил.')
-    capacity = 1000 - report.active_count
+    capacity = report.plastic_limit - report.active_count
     lines.append(f'Для новых связей свободно {capacity - report.plastic_count} из {capacity} мест.')
     return ' '.join(lines)
 

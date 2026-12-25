@@ -1,7 +1,10 @@
 """One budget for protected priors, learned projections and speaker records."""
 from dataclasses import dataclass, replace
 from heapq import nsmallest
-from dual_v9 import Cell
+from dual_v9 import Cell as LegacyCell
+from .slots import columnar, Columns, Rows
+
+Cell = columnar(LegacyCell)
 from .field import Trace
 
 # Ordinary observations with support, never commands or patterns over raw text.
@@ -64,8 +67,11 @@ class DualMemory:
             raise ValueError('invalid memory limit')
         self.limit = limit
         self.vocab_size = vocab_size
-        self.priors = {k:Cell(0,b,h,n=12) for k,(b,h) in priors.items()}
-        self.fast, self.archive, self.speakers = {},{},{}
+        store = Columns(Cell,limit)
+        self.priors = Rows(store)
+        for k,(b,h) in priors.items():
+            self.priors[k] = Cell(0,b,h,n=12)
+        self.fast, self.archive, self.speakers = Rows(store),Rows(store),{}
         self.clock = self.peak = self.scratch = 0
         self.check()
 

@@ -2,3 +2,7 @@ __pycache__/
 results.csv
 
 /state.json
+
+/mara/libmara.so
+/mara/libmara.dll
+/mara/libmara.dylib

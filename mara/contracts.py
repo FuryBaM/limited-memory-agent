@@ -103,6 +103,7 @@ class SelfReport:
     negative_tokens: tuple[str, ...] = ()
     positive_tokens: tuple[str, ...] = ()
     dominant_habit: str = 'dry'
+    plastic_limit: int = 1000
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,75 @@
+#ifndef MARA_C_API_H
+#define MARA_C_API_H
+#include <stdint.h>
+#ifdef _WIN32
+#ifdef MARA_BUILD
+#define MARA __declspec(dllexport)
+#else
+#define MARA __declspec(dllimport)
+#endif
+#else
+#define MARA __attribute__((visibility("default")))
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+enum { MARA_F32 = 1, MARA_I32 = 2 };
+enum { MARA_INVALID = -1, MARA_MEMORY = -2, MARA_FILE = -3, MARA_FORMAT = -4 };
+typedef struct {
+  void *data;
+  int32_t ndim, dtype;
+  int64_t shape[4], stride[4];
+  int32_t owns_data;
+} MaraTensor;
+typedef struct {
+  const char *name;
+  MaraTensor tensor;
+} MaraEntry;
+typedef struct {
+  const char *key, *value;
+} MaraMetadata;
+typedef struct {
+  int64_t count, metadata_count;
+  MaraEntry *entries;
+  MaraMetadata *metadata;
+} MaraFile;
+
+/* Zero-initialize outputs before create/load. Caller frees once. Strides in
+   elements. Arithmetic operates on contiguous F32. Matrices and vectors must
+   not alias outputs. */
+MARA int mara_tensor_create(MaraTensor *, int32_t dtype, int32_t ndim,
+                            const int64_t *shape);
+MARA int mara_tensor_free(MaraTensor *);
+#define BINARY(op)                                                             \
+  MARA int mara_##op(const MaraTensor *, const MaraTensor *, MaraTensor *)
+BINARY(matmul);
+BINARY(matvec);
+BINARY(dot);
+BINARY(add);
+BINARY(mul);
+#undef BINARY
+MARA int mara_scale(const MaraTensor *, float, MaraTensor *);
+MARA int mara_axpy(const MaraTensor *x, float a, MaraTensor *y);
+MARA int mara_clamp(const MaraTensor *, float, float, MaraTensor *);
+MARA int mara_softmax(const MaraTensor *, MaraTensor *);
+MARA int mara_rmsnorm(const MaraTensor *, float epsilon, MaraTensor *);
+MARA int mara_silu(const MaraTensor *, MaraTensor *);
+MARA int mara_decay(MaraTensor *, float);
+MARA int mara_argmin(const MaraTensor *, int64_t *);
+MARA int mara_argmax(const MaraTensor *, int64_t *);
+MARA int mara_gather_row(const MaraTensor *, int64_t, MaraTensor *);
+MARA int mara_scatter_row(MaraTensor *, int64_t, const MaraTensor *);
+MARA int mara_safetensors_save(const char *path, const MaraFile *);
+MARA int mara_safetensors_load(const char *path, MaraFile *);
+MARA int mara_file_free(MaraFile *);
+/* Preserve V22 binary64 threshold behavior in the online policy. */
+MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
+                       int64_t index, double net, double rate, double bonus,
+                       double cooling);
+MARA int mara_tick64(double *heat, int64_t *age, int64_t n, double gamma);
+MARA int mara_extreme64(const double *values, int64_t n, int maximum,
+                        int64_t *index);
+#ifdef __cplusplus
+}
+#endif
+#endif

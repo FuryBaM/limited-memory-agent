@@ -1,4 +1,5 @@
 """Local reinforcement of optional openings and context-specific rhythms."""
+from .slots import columnar, Columns, Rows
 from dataclasses import dataclass
 from types import MappingProxyType
 from random import Random
@@ -20,6 +21,7 @@ def valid_key(key):
             and parts[1] in ('low', 'mid', 'high') and parts[2] in RHYTHMS)
 
 
+@columnar
 @dataclass(slots=True)
 class Habit:
     score: float = 0.
@@ -35,7 +37,8 @@ class SpeechHabits:
 
     def __init__(self, frozen=False):
         self.frozen = frozen
-        self._entries = {}
+        self.capacity = LIMIT
+        self._entries = Rows(Columns(Habit, self.capacity))
 
     @property
     def entries(self):
@@ -53,8 +56,7 @@ class SpeechHabits:
 
     def tick(self):
         if not self.frozen:
-            for h in self._entries.values():
-                h.heat *= .993
+            self._entries.store.tick(.993)
 
     def choose(self, action, surprise, seed, support, openers=()):
         rng = Random(seed)
@@ -75,8 +77,8 @@ class SpeechHabits:
             if not valid_key(key):
                 raise ValueError('invalid speech habit')
             if key not in self._entries:
-                if len(self) == LIMIT:
-                    victim = min(self._entries, key=lambda k: self._entries[k].heat)
+                if len(self) == self.capacity:
+                    victim = self._entries.coldest()
                     del self._entries[victim]
                 self._entries[key] = Habit()
             h = self._entries[key]

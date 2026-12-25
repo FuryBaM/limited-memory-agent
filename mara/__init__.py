@@ -1,3 +1,5 @@
+from .slots import BrainScale, scale_brain
+from .tensor_backend import Backend, Tensor
 from .tactics import SpeakerTactics
 from .idle import IdleResult
 from .regulation import SelfRegulation

@@ -1,11 +1,13 @@
 """Personal action returns. No transfer between identities."""
-from dataclasses import dataclass, replace
+from .slots import columnar, Columns, Rows
+from dataclasses import dataclass
 from types import MappingProxyType
 
 LIMIT = 64
 ACTIONS = ('engage', 'pushback', 'refuse', 'brush_off', 'silence', 'initiate')
 
 
+@columnar
 @dataclass(frozen=True, slots=True)
 class Tactic:
     expected_delta: float
@@ -15,7 +17,8 @@ class Tactic:
 
 class SpeakerTactics:
     def __init__(self):
-        self._slots = {}
+        self.capacity = LIMIT
+        self._slots = Rows(Columns(Tactic, self.capacity))
 
     @property
     def slots(self):
@@ -25,15 +28,14 @@ class SpeakerTactics:
         return len(self._slots)
 
     def tick(self):
-        for key, slot in self._slots.items():
-            self._slots[key] = replace(slot, heat=slot.heat*.995)
+        self._slots.store.tick(.995)
 
     def settle(self, sid, action, delta):
         key = sid, action
         s = self._slots.get(key)
         if s is None:
-            if len(self) >= LIMIT:
-                del self._slots[min(self._slots, key=lambda k: self._slots[k].heat)]
+            if len(self) >= self.capacity:
+                del self._slots[self._slots.coldest()]
             s = Tactic(0., 0., 0)
         n = s.observations + 1
         mean = s.expected_delta + max(.2, 1/n)*(delta-s.expected_delta)

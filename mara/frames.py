@@ -1,5 +1,6 @@
 """Bounded acquisition of short constructions, separate from dialogue policy."""
 from collections import Counter
+from .slots import columnar, Columns, Rows
 from dataclasses import asdict, dataclass, field
 from hashlib import blake2b
 from io import StringIO
@@ -37,8 +38,10 @@ class IngestReport:
     retained: int
 
 
+@columnar
 @dataclass(slots=True)
 class Frame:
+    actions = ACTIONS
     frame_id: str
     pattern: tuple[str, ...]
     punct: str
@@ -60,7 +63,8 @@ class BrocaFrames:
     capacity = LIMIT
 
     def __init__(self):
-        self._frames = {}
+        self.capacity = LIMIT
+        self._frames = Rows(Columns(Frame, self.capacity))
         self._index = {}
         self.serial = 0
         self.frozen = False
@@ -91,7 +95,7 @@ class BrocaFrames:
         if key in self._index:
             self._frames[self._index[key]].corpus_freq += 1
             return 0
-        full = len(self) == LIMIT
+        full = len(self) == self.capacity
         if full:
             victim = min(self._frames.values(), key=Frame.utility)
             del self._frames[victim.frame_id]
@@ -218,8 +222,7 @@ class BrocaFrames:
 
     def tick(self):
         if not self.frozen:
-            for f in self._frames.values():
-                f.heat *= .995
+            self._frames.store.tick(.995)
 
     def settle(self, frame_id, action, delta):
         f = self._frames.get(frame_id)
@@ -242,7 +245,7 @@ class BrocaFrames:
             return type(x) in (int,float) and isfinite(x) and lo <= x <= hi
         check(type(data) is dict and set(data) == {'version','serial','frozen','stats','frames'})
         check(integer(data['version']) and data['version'] == 22 and integer(data['serial']))
-        check(type(data['frozen']) is bool and type(data['frames']) is list and len(data['frames']) <= LIMIT)
+        check(type(data['frozen']) is bool and type(data['frames']) is list and len(data['frames']) <= self.capacity)
         check(type(data['stats']) is list and len(data['stats']) == 256
               and all(integer(v, 2**88-1) for v in data['stats']))
         self.serial, self.stats, self.frozen = data['serial'], data['stats'], data['frozen']

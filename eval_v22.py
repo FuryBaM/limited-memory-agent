@@ -7,8 +7,8 @@ from mara.adapter import StructuralInputAdapter
 ROOT = Path(__file__).parent / 'v22'
 
 
-def replay(name):
-    c = SocialCore.load(ROOT.parent / 'v19/learned-42.json')
+def replay(name, backend='auto'):
+    c = SocialCore.load(ROOT.parent / 'v19/learned-42.json',backend=backend)
     c.ingest_text((ROOT / (name + '.txt')).read_text(encoding='utf-8'))
     rows = []
     for sid, text in messages():

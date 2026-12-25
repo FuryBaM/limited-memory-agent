@@ -1,4 +1,5 @@
 """Bounded associations learned exclusively from settled turn traces."""
+from .slots import columnar, Columns, Rows
 from dataclasses import dataclass
 import re
 from types import MappingProxyType
@@ -32,6 +33,7 @@ def read_tokens(features):
     return tuple(dict.fromkeys(tokens))
 
 
+@columnar
 @dataclass(slots=True)
 class Association:
     expected_delta: float = 0.
@@ -66,7 +68,8 @@ class AssociativeLexicon:
     capacity = CAPACITY
 
     def __init__(self):
-        self._entries = {}
+        self.capacity = CAPACITY
+        self._entries = Rows(Columns(Association, self.capacity))
 
     def __len__(self):
         return len(self._entries)
@@ -76,14 +79,13 @@ class AssociativeLexicon:
         return MappingProxyType(self._entries)
 
     def tick(self):
-        for entry in self._entries.values():
-            entry.heat *= .995
+        self._entries.store.tick(.995)
 
     def settle(self, tokens, delta):
         for token in tokens:
             if token not in self._entries:
-                if len(self) == CAPACITY:
-                    victim = min(self._entries, key=lambda t: self._entries[t].heat)
+                if len(self) == self.capacity:
+                    victim = self._entries.coldest()
                     del self._entries[victim]
                 self._entries[token] = Association()
             self._entries[token].observe(delta)

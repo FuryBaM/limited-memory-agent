@@ -4,6 +4,7 @@ from hashlib import blake2s
 import json
 from types import MappingProxyType
 
+from .slots import columnar, Columns, Rows
 from .legacy import domain_key  # V15 import compatibility
 from .signals import projections
 from .regulation import Controls, Trial
@@ -22,12 +23,14 @@ def digest(*values):
     return blake2s(payload, digest_size=16).hexdigest()
 
 
+@columnar
 @dataclass(slots=True)
 class Parameter:
     weight: float
     heat: float = 0.
     zone: str = 'plastic'
     age: int = 0
+    observations: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +62,9 @@ class PlasticField:
         self.seed = seed
         self.frozen = frozen
         self.plastic_frozen = False
-        self._zones = {'active': {}, 'plastic': {}}
+        self.capacity, self.active_limit = TOTAL_LIMIT, ACTIVE_LIMIT
+        store = Columns(Parameter,self.capacity)
+        self._zones = {'active': Rows(store), 'plastic': Rows(store)}
         self.pruned = 0
         self.energy = 1.
         self.encounters = self.skipped = 0
@@ -81,7 +86,7 @@ class PlasticField:
 
     @property
     def plastic_capacity(self):
-        return TOTAL_LIMIT - len(self._zones['active'])
+        return self.capacity - len(self._zones['active'])
 
     def diagnostics(self):
         return dict(delta_reason=self.delta_reason, assoc_score=self.assoc_score, assoc_band=self.assoc_band,
@@ -94,10 +99,7 @@ class PlasticField:
         self.delta_reason = 'neutral'
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
-        for table in self._zones.values():
-            for p in table.values():
-                p.age += 1
-                p.heat *= .995 ** (1 + plasticity)
+        self._zones['active'].store.tick(.995 ** (1 + plasticity))
 
     @staticmethod
     def _rank(param):
@@ -127,11 +129,12 @@ class PlasticField:
 
     def _promote(self, key, param):
         active = self._zones['active']
-        if len(active) == ACTIVE_LIMIT and not self._prune(active, param):
+        if len(active) == self.active_limit and not self._prune(active, param):
             return
-        del self._zones['plastic'][key]
+        # Promotion transfers the key without relocating its numeric row.
+        dict.__delitem__(self._zones['plastic'], key)
         param.zone = 'active'
-        active[key] = param
+        dict.__setitem__(active, key, param)
 
     def _get(self, key):
         return self._zones['active'].get(key) or self._zones['plastic'].get(key)
@@ -193,12 +196,8 @@ class PlasticField:
             p = self._get(key)
             if p is None or (self.plastic_frozen and p.zone == 'plastic'):
                 continue
-            p.age = 0
-            p.weight += rate * (net - p.weight)
-            if net > 0:
-                p.heat = min(12., p.heat + min(net, 1.))
-            else:
-                p.heat *= .5
+            p.observations += 1
+            self._zones['active'].store.backend.update64(p,net,rate,0.,.5)
             if p.zone == 'plastic' and p.heat >= 2.5:
                 self._promote(key, p)
 
@@ -280,7 +279,8 @@ class PlasticField:
             if tactics and not protected and (not tokens or p is None):
                 score += tactics.get(action, 0.)
             votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
-        action = max(votes, key=lambda a: votes[a][0])
+        best = self._zones['active'].store.backend.extreme64([v[0] for v in votes.values()],True)
+        action = list(votes)[best]
         _, keys, initial, self.last_zone = votes[action]
         self.last_action = action
         if not self.frozen and not self.plastic_frozen:
@@ -325,15 +325,12 @@ class PlasticField:
             p = self._get(key)
             if p is None or (p.zone == 'plastic' and self.plastic_frozen):
                 continue
-            p.age = 0
             # An established active prior takes more than one miss to unlearn.
             support = trace.baseline.profile if trace.baseline and trace.action == 'engage' else 0.
             rate = 1 + trace.trial.controls.plasticity_rate if trace.trial else 1.
-            p.weight += .23 * rate / (1 + support / EFFORT['engage']) * (net - p.weight)
-            if net > 0:
-                p.heat = min(12., p.heat + min(1., .55 + net))
-            else:
-                p.heat *= .72
+            rate = .23 * rate / (1 + support / EFFORT['engage'])
+            p.observations += 1
+            self._zones['active'].store.backend.update64(p,net,rate,.55,.72)
             if p.zone == 'plastic' and p.heat >= 2.2 and p.weight > 0:
                 self._promote(key, p)
 
