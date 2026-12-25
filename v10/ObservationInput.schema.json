@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ObservationInput",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["speaker_id", "channel", "action_token", "features", "benefit", "harm"],
+  "properties": {
+    "speaker_id": {"type":"string", "maxLength":128, "pattern":"\\S"},
+    "channel": {"enum":["passive", "feedback"]},
+    "action_token": {"type":["string","null"]},
+    "features": {"type":"object", "additionalProperties":true},
+    "benefit": {"type":"number", "minimum":0, "maximum":1},
+    "harm": {"type":"number", "minimum":0, "maximum":1}
+  },
+  "if": {"properties":{"channel":{"const":"passive"}}},
+  "then": {"properties":{"action_token":{"type":"null"}}},
+  "else": {"properties":{"action_token":{"type":"string","pattern":"\\S"}}}
+}

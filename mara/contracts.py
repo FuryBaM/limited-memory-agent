@@ -1,0 +1,69 @@
+"""Wire contracts. No normalization of arbitrary user text."""
+from dataclasses import dataclass, asdict
+from typing import Any, Literal
+from math import isfinite
+
+
+def unit(v):
+    if type(v) not in (int, float) or not 0 <= v <= 1 or not isfinite(v):
+        raise ValueError('expected a finite number in [0,1]')
+
+
+def identity(s):
+    if type(s) is not str or not s.strip() or len(s)>128:
+        raise ValueError('invalid speaker_id')
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationInput:
+    speaker_id: str
+    channel: Literal['feedback','passive']
+    action_token: str | None
+    features: dict[str, Any]
+    benefit: float
+    harm: float
+
+    def __post_init__(self):
+        identity(self.speaker_id)
+        if self.channel not in ('feedback','passive'):
+            raise ValueError('invalid channel')
+        if self.channel=='feedback':
+            if type(self.action_token) is not str or not self.action_token.strip():
+                raise ValueError('missing action_token')
+        elif self.action_token is not None:
+            raise ValueError('passive requires null action_token')
+        if type(self.features) is not dict or not all(type(k) is str for k in self.features):
+            raise ValueError('expected a feature object')
+        unit(self.benefit)
+        unit(self.harm)
+
+    def to_dict(self):
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class BrocaImpulse:
+    allow_speech: bool
+    mode: Literal['ACT','PROBE','SILENCE','QUARANTINE']
+    intent: Literal['reply','refuse','unknown','probe','none']
+    reason_nodes: list[str]
+    counterfactuals: list[str]
+    tone: Literal['neutral','calm_firm','cold']
+    trust_level: float
+
+    def __post_init__(self):
+        valid = {'ACT':('reply','refuse','unknown'), 'PROBE':('probe',),
+                 'SILENCE':('none',), 'QUARANTINE':('none',)}
+        if self.intent not in valid.get(self.mode,()):
+            raise ValueError('invalid mode/intent')
+        if self.allow_speech is not (self.intent!='none'):
+            raise ValueError('invalid speech gate')
+        if self.tone not in ('neutral','calm_firm','cold'):
+            raise ValueError('invalid tone')
+        for nodes in (self.reason_nodes,self.counterfactuals):
+            if type(nodes) is not list or not all(type(n) is str for n in nodes):
+                raise ValueError('expected a list of strings')
+        unit(self.trust_level)
+
+    def to_dict(self):
+        return asdict(self)
