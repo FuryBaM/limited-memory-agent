@@ -1,0 +1,14 @@
+policy,seed,B_game,state,action,first_change,archive_size,locked
+v3_elastic_core80,1,88,...OXX..O,7,eviction,81,1
+v3_elastic_core80,1,89,....XXO..,0,eviction,80,1
+v3_elastic_core80,3,95,..XO.X.O.,8,eviction,81,1
+v3_elastic_core80,3,96,..OX..OXX,4,eviction,80,1
+v3_elastic_core80,4,1,.........,4,value,140,0
+v3_elastic_core80,4,1,....X..O.,0,value,140,0
+v3_elastic_core80,4,4,........X,4,value,140,0
+v3_elastic_core60,1,110,O.O.XOX.X,7,eviction,60,1
+v3_elastic_core60,2,96,..OXX.OOX,5,eviction,60,1
+v3_elastic_core60,4,1,.........,4,value,140,0
+v3_elastic_core60,4,1,....X..O.,0,value,140,0
+v3_elastic_core60,4,4,........X,4,value,140,0
+v3_elastic_core60,4,125,..OX..O.X,4,eviction,60,1

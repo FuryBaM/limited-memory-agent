@@ -33,10 +33,12 @@ class Archive(Surprise):
 
 
 class DualV2(Dual):
+    fast_sizes = (80, 100)
+
     def __init__(self, seed, fast_size, *, fill_empty=True):
         self.fill_empty = fill_empty
-        if fast_size not in SPLITS.values():
-            raise ValueError('expected 80 or 100 fast slots')
+        if fast_size not in self.fast_sizes:
+            raise ValueError(f'expected fast slots in {self.fast_sizes}')
         self.fast = Fast(seed, True, fast_size)
         self.long = Archive(seed + 1, False, 200 - fast_size)
         # Canonicalize once outside both layers.
@@ -98,9 +100,12 @@ class DualV2(Dual):
         vacant = (self.fill_empty and len(self.long.index) < len(self.long.slots)
                   and key not in self.long.index)
         if cell is not None and cell.confirmations >= 2 and (not self.locked or vacant):
-            self.fast.remove(key)
-            self.long.learn(*key, cell.value)
-            self.promotions += 1
+            self.promote(key, cell.value)
+
+    def promote(self, key, value):
+        self.fast.remove(key)
+        self.long.learn(*key, value)
+        self.promotions += 1
 
     def learn(self, board, action, reward):
         self.learn_key(self.key(board, action), reward)
