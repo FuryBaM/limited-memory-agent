@@ -3,7 +3,7 @@ from secrets import token_hex
 from threading import RLock
 
 from .context import contextual_features
-from .contracts import BrocaImpulse, ObservationInput, identity
+from .contracts import DOMAINS, BrocaImpulse, ObservationInput, SelfReport, identity
 from .field import PlasticField, digest
 from .memory import DualMemory, Speaker
 from .broca import VOCAB
@@ -21,6 +21,10 @@ class SocialCore:
         self.field = PlasticField(seed, frozen)
         self.memory = DualMemory(len(VOCAB),limit,seeds)
         self._lock = RLock()
+
+    def build_self_report(self) -> SelfReport:
+        with self._lock:
+            return self.field.report()
 
     def save(self, path):
         with self._lock:
@@ -134,6 +138,10 @@ class SocialCore:
             s.benefit += .24*(b-s.benefit)
         signature = self._signature(o, nodes) if query else None
         if s.pending_turn is not None:
+            if query:
+                mismatch = self.field.transition_error(s.pending_turn, signature)
+                if mismatch is not None:
+                    s.surprise += .35 * (mismatch - s.surprise)
             self.field.settle(s.pending_turn, h, s.surprise, None if query else b,
                               signature=signature, safe=bool(active) and h < .15 and b > .55)
             s.pending_turn = None
@@ -192,17 +200,19 @@ class SocialCore:
                            ['predictable_safe_contact','lower_predicted_harm'])
         if not active:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
-        return self._choose(s, signature, 'engage', h, reasons)
+        return self._choose(s, signature, 'engage', h, reasons, domain=o.features.get('domain'))
 
-    def _choose(self, s, base, default, risk, reasons, changes=()):
+    def _choose(self, s, base, default, risk, reasons, changes=(), domain=None):
         if base is None:  # V10 passive observation, no action to train
             intent = 'reply' if default == 'engage' else default
             return impulse('ACT', intent, s.trust, reasons, changes)
         detail = digest(base, int(s.trust*3), int(s.surprise*3), base == s.last_context)
         s.last_context = base
-        s.pending_turn = self.field.choose((base, detail), default, risk, s.surprise)
+        s.pending_turn = self.field.choose((base, detail), default, risk, s.surprise, domain)
         action = s.pending_turn.action
         if action == 'silence':
             return impulse('SILENCE', 'none', s.trust, reasons)
+        if action == 'engage' and domain in DOMAINS:
+            reasons = [*reasons, f'domain={domain}']
         intent = 'reply' if action == 'engage' else action
         return impulse('ACT', intent, s.trust, reasons, changes)

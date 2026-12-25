@@ -4,6 +4,8 @@ from hashlib import blake2s
 import json
 from types import MappingProxyType
 
+from .contracts import DOMAINS, SelfReport
+
 EFFORT = MappingProxyType(dict(engage=.16, pushback=.05, brush_off=.05, refuse=.10, silence=0.))
 ACTIVE_LIMIT = 800
 TOTAL_LIMIT = 1000
@@ -12,6 +14,10 @@ TOTAL_LIMIT = 1000
 def digest(*values):
     payload = json.dumps(values, sort_keys=True, separators=(',', ':')).encode()
     return blake2s(payload, digest_size=16).hexdigest()
+
+
+def domain_key(domain):
+    return digest('domain', domain)
 
 
 @dataclass(slots=True)
@@ -110,23 +116,30 @@ class PlasticField:
     def _get(self, key):
         return self._zones['active'].get(key) or self._zones['plastic'].get(key)
 
-    def choose(self, contexts, default, risk, surprise):
+    def choose(self, contexts, default, risk, surprise, domain=None):
         """Blend personal and situation-specific votes. Grow only the winner."""
         votes = {}
+        shares = (.75, .25)
+        if domain in DOMAINS:
+            contexts = (*contexts, domain_key(domain))
+            shares = (.15, .05, .80)
         for action, cost in EFFORT.items():
             if default == 'refuse' and action == 'engage':
                 continue  # No assent across a protected refusal.
             # Optimistic starting estimates for untried responses. Stable tie breaks.
             initial = .22 if action == default else (.04 - .2*cost if cost else 0.)
             parts = []
-            for context, share in zip(contexts, (.75, .25)):
+            shared = self._get((contexts[-1], action)) if len(contexts) == 3 else None
+            if shared:
+                initial = shared.weight
+            for context, share in zip(contexts, shares):
                 key = (context, action)
                 param = self._get(key)
                 zone = param.zone if param else 'plastic'
                 weight = param.weight if param else initial
                 # Old, cold estimates become uncertain. Bounded optimism allows
                 # revisiting a previously unproductive action after a regime change.
-                if param:
+                if param and param is not shared:
                     weight += .22 * param.age / (param.age + 24) / (1 + param.heat)
                 vote = share * weight * (1. if zone == 'active' else .7)
                 parts.append((vote, key, zone))
@@ -168,3 +181,35 @@ class PlasticField:
                 p.heat *= .5
             if p.zone == 'plastic' and p.heat >= 2.5:
                 self._promote(key, p)
+
+    def transition_error(self, trace, signature):
+        """Estimate mismatch between expected and observed structural movement."""
+        if len(trace.keys) != 3:
+            return None
+        shared = self._get(trace.keys[-1])
+        if shared is None:
+            return None
+        # A safe change pays 0.5 before effort in settle().
+        expected = min(1., max(0., (shared.weight + trace.effort_cost) / .5))
+        return abs(expected - float(signature != trace.signature))
+
+    def report(self):
+        """Only shared domain coordinates are attributable across identities."""
+        def strength(key, actions):
+            return sum(p.heat * max(0., p.weight) for action in actions
+                       if (p := self.active.get((key, action))) is not None)
+
+        scores, rejected = [], []
+        for domain in DOMAINS:
+            key = domain_key(domain)
+            work = strength(key, ('engage', 'refuse'))
+            skip = strength(key, ('brush_off', 'silence'))
+            engage = self._get((key, 'engage'))
+            if work or skip or engage:
+                scores.append((domain, work, skip))
+            if skip > work or (not work and engage and engage.weight < 0):
+                rejected.append(domain)
+        best = max((work for _, work, skip in scores if work > skip), default=0.)
+        dominant = tuple(d for d, work, skip in scores if work == best and work > skip)
+        return SelfReport(dominant, tuple(rejected), len(self.active), len(self.plastic),
+                          self.pruned, tuple(scores))

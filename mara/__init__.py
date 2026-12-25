@@ -1,7 +1,7 @@
 from .field import PlasticField
-from .contracts import ObservationInput, BrocaImpulse
+from .contracts import ObservationInput, BrocaImpulse, SelfReport
 from .core import SocialCore
-from .broca import render
+from .broca import render, render_self_report
 
 
 def respond(core, packet, renderer=render):

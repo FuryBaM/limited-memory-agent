@@ -122,7 +122,7 @@ class StructureTests(unittest.TestCase):
             self.assertEqual(SocialCore().process(self.packet(text)).intent, 'refuse', text)
 
     def test_features_only(self):
-        allowed = {'clauses', 'contrast', 'actor', 'target', 'pressure_ref', 'obligation_ref',
+        allowed = {'domain', 'clauses', 'contrast', 'actor', 'target', 'pressure_ref', 'obligation_ref',
                    'hierarchy_ref', 'tone', 'speech_act'}
         self.assertFalse(hasattr(self.adapter, '__dict__'))
         for text, _ in EXAMPLES + [('Ты мне должна', ''), ('Я тебя заставлю', '')]:

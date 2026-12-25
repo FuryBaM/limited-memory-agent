@@ -13,7 +13,7 @@ from .contracts import identity, unit
 from .field import ACTIVE_LIMIT, EFFORT, TOTAL_LIMIT, Parameter
 from .memory import Speaker, projection
 
-VERSION = 14
+VERSION = 15
 
 
 def encode(data):
@@ -35,6 +35,11 @@ def save(m, field, path):
         [context, action, asdict(param)]
         for table in (field.active, field.plastic)
         for (context, action), param in table.items()])
+    # Keep writing the compatible V14 representation if no new metadata is needed.
+    if field.pruned or field.report().scores:
+        data['field']['pruned'] = field.pruned
+    else:
+        data['version'] = 14
     data['checksum'] = sha256(encode(data)).hexdigest()
     tmp = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
@@ -142,7 +147,13 @@ def restore(cls, data):
 
 
 def restore_field(field, data, version):
-    require(type(data) is dict and set(data) == {'seed', 'frozen', 'plastic_frozen', 'parameters'})
+    keys = {'seed', 'frozen', 'plastic_frozen', 'parameters'}
+    if version >= 15:
+        keys.add('pruned')
+    require(type(data) is dict and set(data) == keys)
+    if version >= 15:
+        integer(data['pruned'])
+        field.pruned = data['pruned']
     integer(data['seed'])
     require(type(data['frozen']) is bool)
     require(type(data['plastic_frozen']) is bool)

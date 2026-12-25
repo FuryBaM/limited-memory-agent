@@ -2,6 +2,18 @@
 import re
 from typing import Any
 
+_TOPICS = {
+    'anomalies': re.compile(r'\b(?:аномал|ошиб|сбо[йяеивю]|противореч|несоответств|нестыков|нарушени|расхожд|неполад|баг\b)'),
+    'structure': re.compile(r'\b(?:структур|поряд[ок]|упорядоч|систематиз|организу|(?:от|рас)?сортир|разлож|стабилиз|схем|классифиц)'),
+    'novelty': re.compile(r'\b(?:неизвестн|неизведан|незнаком|новиз|нов(?:ый|ая|ое|ые|ого|ую|ых|ым|ом)\b|исслед|развед|изуч|открыти|загадоч)'),
+    'noise': re.compile(r'\b(?:болт[ао]|поболта|пустяк|сует|шум|флуд|треп|ни о чем\b|бла\b|ля ля\b)'),
+}
+
+
+def topic(text):
+    return next((name for name, pattern in _TOPICS.items() if pattern.search(text)), 'general')
+
+
 _WORD = re.compile(r'[а-я]+')
 _QUOTE = re.compile(r'«([^»]*)»|"([^"]*)"|„([^“]*)“|“([^”]*)”')
 _LINK = re.compile(r'\b(?:но|однако|зато|при\s+этом|просто)\b')
@@ -127,7 +139,7 @@ class StructuralInputAdapter:
         if not clauses:
             return {}
         main = clauses[-1]
-        features = dict(main, clauses=clauses, contrast=any(c['contrast'] for c in clauses))
+        features = dict(main, domain=topic(text), clauses=clauses, contrast=any(c['contrast'] for c in clauses))
         for key in ('obligation_ref', 'pressure_ref', 'hierarchy_ref'):
             for clause in reversed(clauses):
                 if clause.get(key, 'none') != 'none':

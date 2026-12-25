@@ -1,9 +1,10 @@
-"""V14 local chat and legacy V10 evaluation fixtures."""
+"""V15 local chat and legacy V10 evaluation fixtures."""
 from pathlib import Path
 from mara.adapter import InputAdapter, StructuralInputAdapter
 from random import Random
 
-from mara import SocialCore, ObservationInput, respond
+from mara import SocialCore, ObservationInput, respond, render_self_report
+from mara.world import grow
 
 
 def packet(sid, scenario, rng):
@@ -23,12 +24,27 @@ def packet(sid, scenario, rng):
     return ObservationInput(sid,'passive',None,features,b,h)
 
 
+def grow_session(path, steps, seed):
+    core = SocialCore.load(path) if path.exists() else SocialCore(seed=seed)
+    counts = grow(core, steps, seed)
+    report = core.build_self_report()
+    core.save(path)
+    print(f'[мир] steps={steps} seed={seed} active={report.active_count}/800 '
+          f'plastic={report.plastic_count}/{core.field.plastic_capacity} '
+          f'pruned={report.pruned_count} memory_peak={core.memory.peak}/200')
+    strengths = {d: work for d, work, _ in report.scores}
+    for domain, actions in counts.items():
+        summary = ' '.join(f'{name}={n}' for name, n in sorted(actions.items()))
+        print(f'{domain:10} score={strengths.get(domain, 0):.3f} {summary}')
+    print(render_self_report(report))
+
+
 def chat(state=None, adapter: InputAdapter | None = None):
     path = Path(state) if state else None
     core = SocialCore.load(path) if path and path.exists() else SocialCore()
     adapter = adapter if adapter is not None else StructuralInputAdapter()
     sid = 'A'
-    print('/кто ID   /сеанс   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = input(f'{sid}> ').strip()
@@ -42,6 +58,9 @@ def chat(state=None, adapter: InputAdapter | None = None):
             if cmd == '/сеанс':
                 if sid in core.memory.speakers:
                     print('[стенд] trust=%.3f' % core.new_session(sid))
+                continue
+            if cmd == '/опыт':
+                print(render_self_report(core.build_self_report()))
                 continue
             if cmd == '/сохранить':
                 if path:
@@ -86,10 +105,22 @@ def chat(state=None, adapter: InputAdapter | None = None):
 if __name__=='__main__':
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--chat',action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--chat', action='store_true')
+    mode.add_argument('--grow', type=int, metavar='N', help='Число шагов в мире')
+    parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--state', type=Path)
     args = parser.parse_args()
-    if args.chat:
+    if args.grow is not None:
+        if not args.state:
+            parser.error('--grow требует --state для сохранения результата')
+        if args.grow < 0 or not 0 <= args.seed < 2**63:
+            parser.error('Ожидаются N >= 0 и 0 <= seed < 2**63')
+        try:
+            grow_session(args.state, args.grow, args.seed)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+    elif args.chat:
         chat(args.state)
     else:
         parser.print_help()

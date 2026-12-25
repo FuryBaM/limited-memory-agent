@@ -8,6 +8,8 @@ def contextual_features(features):
         return features  # V11 packets
 
     nodes = {k: v for k, v in features.items() if k not in _STRUCTURAL}
+    if nodes.get('domain') == 'general':
+        del nodes['domain']  # Preserve the V14 signature for unclassified speech.
     clauses = features.get('clauses')
     if not isinstance(clauses, list) or not clauses:
         clauses = [features]

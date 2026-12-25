@@ -71,3 +71,17 @@ class BrocaImpulse:
 
     def to_dict(self):
         return asdict(self)
+
+
+DOMAINS = ('anomalies', 'structure', 'novelty', 'noise')
+
+
+@dataclass(frozen=True, slots=True)
+class SelfReport:
+    dominant_domains: tuple[str, ...]
+    rejected_domains: tuple[str, ...]
+    active_count: int
+    plastic_count: int
+    pruned_count: int
+    # Immutable (domain, active involvement, active disengagement) rows.
+    scores: tuple[tuple[str, float, float], ...] = ()
