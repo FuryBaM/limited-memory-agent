@@ -1,6 +1,11 @@
-"""Small offline Russian feature extractor for interactive experiments."""
+"""Input contract, structural parser and compatibility stub for V11 clients."""
 import re
 from typing import Any, Protocol
+
+from .legacy_input import LegacyStructuralInputAdapter, parenthetical
+from .structure import StructuralInputAdapter
+
+__all__ = ["InputAdapter", "LegacyStructuralInputAdapter", "StructuralInputAdapter", "StubTextAdapter"]
 
 
 class InputAdapter(Protocol):
@@ -15,7 +20,7 @@ class StubTextAdapter:
         features = {}
         if '?' in text or re.search(r'\b(норма|привет|помоги|помочь|подскажи|расскажи|объясни|давай|обсудим|можно|можешь|прошу|запрос)\b', phrase):
             features['intent'] = 'request'
-        if re.search(r'\b(пожалуйста|спасибо|благодарю|будьте добры|будь добра)\b', phrase):
+        if 'intent' in features and parenthetical(text):
             features['tone'] = 'respectful'
         if re.search(r'\b(долг|должен|должна|обязан[аы]?|манипуляция)\b', phrase):
             features['pressure'] = 'debt'

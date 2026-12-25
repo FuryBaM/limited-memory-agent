@@ -1,9 +1,16 @@
 """One budget for protected priors, learned projections and speaker records."""
 from dataclasses import dataclass, replace
 from heapq import nsmallest
-from dual_v9 import Cell
+from dual_v9 import Cell as LegacyCell
+from .slots import columnar, Columns, Rows
+
+Cell = columnar(LegacyCell)
+from .field import Trace
 
 # Ordinary observations with support, never commands or patterns over raw text.
+# V10–21 reserved four logical records for speech. Preserve the accounting
+# for old snapshots even though actual constructions now have their own cap.
+SPEECH_RESERVE = 4
 SEEDS = {
     ('intent','request'):(.95,.02), ('intent','normal'):(.9,.02),
     ('tone','respectful'):(.9,.01), ('intent','respectful'):(.9,.02),
@@ -18,6 +25,11 @@ SEEDS = {
 @dataclass(slots=True)
 class Speaker:
     trust: float = .9
+    contact: float | None = None
+    channel_only: bool = False
+    echo: str | None = None
+    last_signal: tuple | None = None
+    last_risk: float = 0.
     locked: bool = False
     cold: bool = False
     streak: int = 0
@@ -27,7 +39,15 @@ class Speaker:
     archive_error: float = 0.
     surprise: float = 0.
     turns: int = 0
-    pending: tuple[str, tuple] | None = None
+    last_context: str | None = None
+    pending_turn: Trace | None = None
+    recent_replies: tuple[str, ...] = ()
+    pending: dict[str, tuple] | None = None
+
+    @property
+    def trace(self):
+        """Read-only alias for V13 diagnostics."""
+        return self.pending_turn
 
 
 def projection(name,value):
@@ -47,8 +67,11 @@ class DualMemory:
             raise ValueError('invalid memory limit')
         self.limit = limit
         self.vocab_size = vocab_size
-        self.priors = {k:Cell(0,b,h,n=12) for k,(b,h) in priors.items()}
-        self.fast, self.archive, self.speakers = {},{},{}
+        store = Columns(Cell,limit)
+        self.priors = Rows(store)
+        for k,(b,h) in priors.items():
+            self.priors[k] = Cell(0,b,h,n=12)
+        self.fast, self.archive, self.speakers = Rows(store),Rows(store),{}
         self.clock = self.peak = self.scratch = 0
         self.check()
 

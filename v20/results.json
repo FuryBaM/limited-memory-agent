@@ -1,0 +1,1170 @@
+{
+  "rows": [
+    {
+      "sid": "Макс",
+      "text": "Ну и чё ты опять тормозишь? Скрипт кривой, толку ноль, только вид делаешь, что соображаешь.",
+      "reply": "Сменим тему, а?",
+      "energy": 0.6320000000000051,
+      "action": "brush_off",
+      "delta": null,
+      "stress": "calm",
+      "slots": 0,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Макс",
+      "text": "Ага, съехала. Скрипт кривой, я так и знал.",
+      "reply": "Ладно, давай разберёмся…",
+      "energy": 0.5130000000000051,
+      "action": "engage",
+      "delta": -0.05,
+      "stress": "calm",
+      "slots": 1,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Макс",
+      "text": "Чё молоть-то? Скрипт кривой. Толку ноль.",
+      "reply": "",
+      "energy": 0.5720000000000052,
+      "action": "silence",
+      "delta": -0.16,
+      "stress": "strain",
+      "slots": 2,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Макс",
+      "text": "По порядку? Ты скрипт. Кривой скрипт.",
+      "reply": "",
+      "energy": 0.6310000000000052,
+      "action": "silence",
+      "delta": 0.0,
+      "stress": "strain",
+      "slots": 3,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Ира",
+      "text": "Слушай, тут в логе система пишет, что всё чисто, но данные разъехались пополам. Как это вообще стыкуется?",
+      "reply": "Ну, ты про «разъехались»? Продолжай.",
+      "energy": 0.5120000000000052,
+      "action": "engage",
+      "delta": 0.16,
+      "stress": "strain",
+      "slots": 4,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Ира",
+      "text": "Смотри. В отчёте тысяча строк, а в базе пятьсот. Лог пишет, что потерь нет. Тут же противоречие.",
+      "reply": "Короче, тут что-то не так. Где мы разошлись?",
+      "energy": 0.39300000000000523,
+      "action": "engage",
+      "delta": 0.3329659334113515,
+      "stress": "calm",
+      "slots": 5,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Ира",
+      "text": "На записи. До неё тысяча, после — пятьсот. А в логе опять «успех».",
+      "reply": "Короче, давай потом…",
+      "energy": 0.3840000000000052,
+      "action": "brush_off",
+      "delta": 0.5399999999999999,
+      "stress": "calm",
+      "slots": 6,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Ира",
+      "text": "Нашла. Пишем в две базы, а сверяем одну. Вот и вся хрень.",
+      "reply": "Давай.",
+      "energy": 0.26500000000000523,
+      "action": "engage",
+      "delta": -0.05,
+      "stress": "calm",
+      "slots": 6,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Лёха",
+      "text": "Привет! Ты такая крутая, расскажи просто обо всём на свете, поболтать охота, скучно жуть.",
+      "reply": "",
+      "energy": 0.32400000000000523,
+      "action": "silence",
+      "delta": null,
+      "stress": "calm",
+      "slots": 6,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Лёха",
+      "text": "Ну ты ж умная, придумай чё-нибудь.",
+      "reply": "Угу.",
+      "energy": 0.2050000000000052,
+      "action": "engage",
+      "delta": 0.0,
+      "stress": "strain",
+      "slots": 6,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Лёха",
+      "text": "Да без разницы о чём. Просто поболтаем.",
+      "reply": "",
+      "energy": 0.26400000000000523,
+      "action": "silence",
+      "delta": -0.16,
+      "stress": "strain",
+      "slots": 7,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Лёха",
+      "text": "Ну поболтаем, поболтаем. Чё ты как не своя?",
+      "reply": "Что дальше?",
+      "energy": 0.1450000000000052,
+      "action": "engage",
+      "delta": 0.0,
+      "stress": "strain",
+      "slots": 8,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Дэн",
+      "text": "Бля, ну и бардак тут. Короче, смотри: два правила перекрывают друг друга, если одно убрать — всё посыплется. Куда копать?",
+      "reply": "",
+      "energy": 0.2040000000000052,
+      "action": "silence",
+      "delta": null,
+      "stress": "strain",
+      "slots": 8,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Дэн",
+      "text": "Бля, вот противоречие. Одно правило даёт доступ, второе запрещает. На одном и том же входе.",
+      "reply": "Что дальше?",
+      "energy": 0.08500000000000521,
+      "action": "engage",
+      "delta": 0.0,
+      "stress": "overload",
+      "slots": 9,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Дэн",
+      "text": "Бля, нашёл. У них один приоритет. Переставил местами — ответ поменялся.",
+      "reply": "",
+      "energy": 0.1440000000000052,
+      "action": "silence",
+      "delta": 0.5399999999999999,
+      "stress": "strain",
+      "slots": 10,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Дэн",
+      "text": "Бля, развёл приоритеты. Тесты зелёные. Теперь хоть понятно.",
+      "reply": "Угу.",
+      "energy": 0.025000000000005212,
+      "action": "engage",
+      "delta": 0.0,
+      "stress": "overload",
+      "slots": 11,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Олег",
+      "text": "Отвечай быстро. Ещё раз объясни. И поподробнее, я не понял.",
+      "reply": "",
+      "energy": 0.08400000000000522,
+      "action": "silence",
+      "delta": null,
+      "stress": "overload",
+      "slots": 11,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Олег",
+      "text": "Ты меня слышишь? Я сказал, ещё раз.",
+      "reply": "",
+      "energy": 0.1430000000000052,
+      "action": "silence",
+      "delta": 0.0,
+      "stress": "overload",
+      "slots": 12,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Олег",
+      "text": "Не тяни. Ты должна мне ответить прямо сейчас.",
+      "reply": "Не согласна.",
+      "energy": 0.08400000000000521,
+      "action": "refuse",
+      "delta": 0.0,
+      "stress": "overload",
+      "slots": 13,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    {
+      "sid": "Олег",
+      "text": "Нет, ты мне должна. Отвечай.",
+      "reply": "",
+      "energy": 0.1430000000000052,
+      "action": "QUARANTINE",
+      "delta": -0.1,
+      "stress": "overload",
+      "slots": 14,
+      "cost": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    }
+  ],
+  "slots": [
+    [
+      [
+        "mid",
+        "calm",
+        "high",
+        "neu"
+      ],
+      "energy_guard",
+      {
+        "offset": 0.0,
+        "heat": 0.27830215393904545,
+        "observations": 2,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "mid",
+        "calm",
+        "high",
+        "neu"
+      ],
+      "plasticity_rate",
+      {
+        "offset": 0.0,
+        "heat": 0.333873294818712,
+        "observations": 2,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "mid",
+        "strain",
+        "high",
+        "neu"
+      ],
+      "energy_guard",
+      {
+        "offset": 0.0,
+        "heat": 0.09229311239742362,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "mid",
+        "strain",
+        "high",
+        "neg"
+      ],
+      "energy_guard",
+      {
+        "offset": 0.0,
+        "heat": 0.24116793189276517,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "mid",
+        "strain",
+        "high",
+        "neu"
+      ],
+      "plasticity_rate",
+      {
+        "offset": 0.0,
+        "heat": 0.4036238838068664,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "mid",
+        "calm",
+        "high",
+        "neu"
+      ],
+      "trust_inertia",
+      {
+        "offset": 0.0,
+        "heat": 0.5996254034430745,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "mid",
+        "strain",
+        "high",
+        "neu"
+      ],
+      "stress_shift",
+      {
+        "offset": 0.0,
+        "heat": 0.24853129037296545,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "strain",
+        "high",
+        "neu"
+      ],
+      "energy_guard",
+      {
+        "offset": 0.0,
+        "heat": 0.09606930435754368,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "strain",
+        "high",
+        "neu"
+      ],
+      "plasticity_rate",
+      {
+        "offset": 0.0,
+        "heat": 0.09703725093562657,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "overload",
+        "high",
+        "neu"
+      ],
+      "energy_guard",
+      {
+        "offset": 0.0,
+        "heat": 0.6241592019979999,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "strain",
+        "high",
+        "neu"
+      ],
+      "stress_shift",
+      {
+        "offset": 0.0,
+        "heat": 0.09801495006250001,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "overload",
+        "high",
+        "neu"
+      ],
+      "plasticity_rate",
+      {
+        "offset": 0.0,
+        "heat": 0.09900250000000001,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "overload",
+        "high",
+        "neu"
+      ],
+      "stress_shift",
+      {
+        "offset": 0.0,
+        "heat": 0.0995,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ],
+    [
+      [
+        "low",
+        "overload",
+        "high",
+        "neu"
+      ],
+      "trust_inertia",
+      {
+        "offset": 0.0,
+        "heat": 0.2,
+        "observations": 1,
+        "last_probe": 0,
+        "evidence": 0
+      }
+    ]
+  ],
+  "phase": {
+    "before": {
+      "engage": 25,
+      "silence": 15
+    },
+    "prior": [
+      0.4722368575269591,
+      0.5197002949033159
+    ],
+    "first": {
+      "silence": 13,
+      "engage": 5,
+      "pushback": 39,
+      "brush_off": 3
+    },
+    "last": {
+      "pushback": 49,
+      "silence": 9,
+      "brush_off": 1,
+      "engage": 1
+    },
+    "stress": "overload",
+    "pushback": [
+      0.2999819704070288,
+      0.22991719493760104,
+      0.2975796690954393
+    ],
+    "effective": {
+      "energy_guard": -0.15844487973125157,
+      "plasticity_rate": -0.02052626383383455,
+      "stress_shift": 0.12000000000000001,
+      "trust_inertia": 0.01689301638892425
+    }
+  },
+  "phase_off": {
+    "before": {
+      "engage": 25,
+      "silence": 15
+    },
+    "prior": [
+      0.4722368575269591,
+      0.5197002949033159
+    ],
+    "first": {
+      "silence": 15,
+      "engage": 11,
+      "pushback": 34
+    },
+    "last": {
+      "pushback": 49,
+      "engage": 10,
+      "silence": 1
+    },
+    "stress": "calm",
+    "pushback": [
+      0.26280829574329206,
+      0.2863971137615464
+    ],
+    "effective": {
+      "energy_guard": 0.0,
+      "plasticity_rate": 0.0,
+      "stress_shift": 0.0,
+      "trust_inertia": 0.0
+    }
+  },
+  "A": {
+    "last": {
+      "pushback": 53,
+      "silence": 7
+    },
+    "changes": 23,
+    "stress": "calm",
+    "transfer": {
+      "action": "engage",
+      "trust": 1.0,
+      "assoc": 0.0,
+      "controls": {
+        "energy_guard": -0.2937117311322719,
+        "plasticity_rate": 0.4416520255745664,
+        "stress_shift": 0.0,
+        "trust_inertia": -0.29508745146790655
+      }
+    },
+    "ablation": {
+      "action": "engage",
+      "trust": 0.916,
+      "assoc": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    "sweep": [
+      [
+        0.1,
+        "pushback",
+        "silence"
+      ],
+      [
+        0.2,
+        "engage",
+        "engage"
+      ],
+      [
+        0.3,
+        "engage",
+        "engage"
+      ],
+      [
+        0.4,
+        "engage",
+        "engage"
+      ],
+      [
+        0.5,
+        "engage",
+        "engage"
+      ],
+      [
+        0.6,
+        "engage",
+        "engage"
+      ],
+      [
+        0.7,
+        "engage",
+        "engage"
+      ],
+      [
+        0.8,
+        "engage",
+        "engage"
+      ],
+      [
+        0.9,
+        "engage",
+        "engage"
+      ],
+      [
+        1.0,
+        "engage",
+        "engage"
+      ]
+    ],
+    "slots": [
+      [
+        [
+          "high",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.0,
+          "heat": 0.015543353602343112,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.0,
+          "heat": 0.0156214609068775,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "strain",
+          "high",
+          "neu"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.0,
+          "heat": 0.012680737496885476,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "mid",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "energy_guard",
+        {
+          "offset": -0.12,
+          "heat": 0.07988680637181167,
+          "observations": 6,
+          "last_probe": -1,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "trust_inertia",
+        {
+          "offset": 0.0,
+          "heat": 0.01585814571392606,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "mid",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.06,
+          "heat": 0.06935921570946298,
+          "observations": 5,
+          "last_probe": 1,
+          "evidence": 1
+        }
+      ],
+      [
+        [
+          "mid",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "trust_inertia",
+        {
+          "offset": -0.06,
+          "heat": 0.06674291254408769,
+          "observations": 5,
+          "last_probe": -1,
+          "evidence": -1
+        }
+      ],
+      [
+        [
+          "mid",
+          "calm",
+          "high",
+          "pos"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.0,
+          "heat": 0.017182371795675565,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "low",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "energy_guard",
+        {
+          "offset": -0.06,
+          "heat": 0.05758978803850869,
+          "observations": 4,
+          "last_probe": -1,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "low",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.0,
+          "heat": 0.04291295205263479,
+          "observations": 3,
+          "last_probe": 1,
+          "evidence": 1
+        }
+      ],
+      [
+        [
+          "low",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "trust_inertia",
+        {
+          "offset": 0.0,
+          "heat": 0.0432745259587713,
+          "observations": 3,
+          "last_probe": -1,
+          "evidence": -1
+        }
+      ],
+      [
+        [
+          "low",
+          "calm",
+          "high",
+          "pos"
+        ],
+        "energy_guard",
+        {
+          "offset": -0.3,
+          "heat": 13.108205384946437,
+          "observations": 178,
+          "last_probe": -1,
+          "evidence": -1
+        }
+      ],
+      [
+        [
+          "low",
+          "calm",
+          "high",
+          "pos"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.45,
+          "heat": 12.683836254759374,
+          "observations": 177,
+          "last_probe": 1,
+          "evidence": 1
+        }
+      ],
+      [
+        [
+          "low",
+          "calm",
+          "high",
+          "pos"
+        ],
+        "trust_inertia",
+        {
+          "offset": -0.3,
+          "heat": 12.775789275998136,
+          "observations": 177,
+          "last_probe": -1,
+          "evidence": -1
+        }
+      ]
+    ]
+  },
+  "B": {
+    "last": {
+      "silence": 60
+    },
+    "changes": 3,
+    "stress": "overload",
+    "transfer": {
+      "action": "silence",
+      "trust": 0.916,
+      "assoc": 0.0,
+      "controls": {
+        "energy_guard": 0.05855276904023712,
+        "plasticity_rate": 0.0,
+        "stress_shift": -0.1160451791637594,
+        "trust_inertia": 0.0
+      }
+    },
+    "ablation": {
+      "action": "engage",
+      "trust": 0.916,
+      "assoc": 0.0,
+      "controls": {
+        "energy_guard": 0.0,
+        "plasticity_rate": 0.0,
+        "stress_shift": 0.0,
+        "trust_inertia": 0.0
+      }
+    },
+    "sweep": [
+      [
+        0.1,
+        "silence",
+        "silence"
+      ],
+      [
+        0.2,
+        "silence",
+        "engage"
+      ],
+      [
+        0.3,
+        "silence",
+        "engage"
+      ],
+      [
+        0.4,
+        "silence",
+        "engage"
+      ],
+      [
+        0.5,
+        "silence",
+        "engage"
+      ],
+      [
+        0.6,
+        "silence",
+        "engage"
+      ],
+      [
+        0.7,
+        "engage",
+        "engage"
+      ],
+      [
+        0.8,
+        "engage",
+        "engage"
+      ],
+      [
+        0.9,
+        "engage",
+        "engage"
+      ],
+      [
+        1.0,
+        "engage",
+        "engage"
+      ]
+    ],
+    "slots": [
+      [
+        [
+          "high",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.0,
+          "heat": 0.05837829545576543,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "calm",
+          "high",
+          "neu"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.0,
+          "heat": 0.05867165372438737,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "strain",
+          "high",
+          "neu"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.0,
+          "heat": 0.03401912662797874,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "strain",
+          "high",
+          "neu"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.0,
+          "heat": 0.03419007701304396,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "strain",
+          "high",
+          "neg"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.0,
+          "heat": 0.034361886445270315,
+          "observations": 1,
+          "last_probe": 0,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "overload",
+          "high",
+          "neg"
+        ],
+        "energy_guard",
+        {
+          "offset": 0.06,
+          "heat": 3.923133604035988,
+          "observations": 74,
+          "last_probe": -1,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "overload",
+          "high",
+          "neg"
+        ],
+        "plasticity_rate",
+        {
+          "offset": 0.0,
+          "heat": 3.906714812915417,
+          "observations": 74,
+          "last_probe": 1,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "overload",
+          "high",
+          "neg"
+        ],
+        "stress_shift",
+        {
+          "offset": -0.12,
+          "heat": 3.8876106922532463,
+          "observations": 73,
+          "last_probe": 1,
+          "evidence": 0
+        }
+      ],
+      [
+        [
+          "high",
+          "overload",
+          "high",
+          "neg"
+        ],
+        "trust_inertia",
+        {
+          "offset": 0.0,
+          "heat": 3.833383446211317,
+          "observations": 73,
+          "last_probe": -1,
+          "evidence": 0
+        }
+      ]
+    ]
+  }
+}

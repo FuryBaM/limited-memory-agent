@@ -1,0 +1,63 @@
+{
+  "seconds": {
+    "py": [
+      3.2377601680000225,
+      3.2105782329999784,
+      4.254223792999994
+    ],
+    "cpp": [
+      0.048538944000029005,
+      0.04577943200001755,
+      0.06963740600002666
+    ]
+  },
+  "median_speedup": 66.70438005404667,
+  "python": "3.12.14",
+  "machine": "x86_64",
+  "cycles": 1000,
+  "V": 2048,
+  "d_core": 64,
+  "d_plast": 16,
+  "tokens": 16,
+  "max_error": {
+    "core": 0.0,
+    "plastic": 0.0,
+    "gain": 0.0,
+    "heat": 0.0,
+    "obs": 0
+  },
+  "divergence": {
+    "single": -4.050829005564083e-08,
+    "mixed": 0.29027087325206724,
+    "gain": [
+      1.3199996948242188,
+      1.2000007629394531
+    ]
+  },
+  "branches": {
+    "A": [
+      "engage",
+      "engage"
+    ],
+    "B": [
+      "silence",
+      "silence"
+    ]
+  },
+  "migrated": {
+    "v23/fixtures/v11.json": 0,
+    "v23/fixtures/v12.json": 0,
+    "v23/fixtures/v13.json": 0,
+    "v23/fixtures/v14.json": 0,
+    "v23/fixtures/v15.json": 0,
+    "v23/fixtures/v16.json": 0,
+    "v19/learned-42.json": 21,
+    "v23/fixtures/v18.json": 128,
+    "v23/fixtures/v19.json": 129,
+    "v21/A.json": 4,
+    "v23/fixtures/v21.json": 0,
+    "v23/fixtures/v22.json": 21,
+    "v24/v23.json": 21,
+    "v24/v23.safetensors": 21
+  }
+}

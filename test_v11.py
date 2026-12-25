@@ -70,10 +70,11 @@ class AutonomousTests(unittest.TestCase):
 
     def test_renderer(self):
         c = SocialCore()
-        _, pressure = respond(c, query(pressure='debt'))
-        _, conflict = respond(c, query('B', contradiction=True))
-        self.assertIn('давлен', pressure)
-        self.assertIn('противореч', conflict)
+        a, pressure = respond(c, query(pressure='debt'))
+        b, conflict = respond(c, query('B', contradiction=True))
+        self.assertEqual(c.build_speech_plan('A', a).reason, 'pressure')
+        self.assertEqual(c.build_speech_plan('B', b).reason, 'conflict')
+        self.assertEqual((pressure, conflict), ('.', '.'))
         renderer = Mock()
         v, _ = respond(c, query('C', intent='normal', raw='secret'), renderer)
         renderer.assert_called_once_with(v.intent, v.tone, ('intent=normal',), ())
