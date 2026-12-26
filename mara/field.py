@@ -78,6 +78,7 @@ class PlasticField:
         self.token_vector = None
         self.perception_vec = None
         self.perception_scores = None
+        self.last_recall = None
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
 
@@ -131,6 +132,7 @@ class PlasticField:
         self.assoc_band = 'neutral'
         self.perception_vec = None
         self.perception_scores = None
+        self.last_recall = None
         self._zones['active'].store.tick(.995 ** (1 + plasticity))
 
     @staticmethod

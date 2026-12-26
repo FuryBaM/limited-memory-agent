@@ -86,10 +86,18 @@ def _make_grad_scaler(torch_mod, enabled):
 
 def _batch_loss(bridge, batch, mode):
     if mode == "drive":
+        if getattr(bridge, "use_assoc", False) and "v31_tokens" in batch[0]:
+            toks = [r["v31_tokens"] for r in batch]
+            typs = [r["v31_types"] for r in batch]
+            msks = [r["v31_mask"] for r in batch]
+        else:
+            toks = [r["drive_tokens"] for r in batch]
+            typs = [r["drive_types"] for r in batch]
+            msks = [r["drive_mask"] for r in batch]
         return bridge.forward_loss_stream(
-            [r["drive_tokens"] for r in batch],
-            [r["drive_types"] for r in batch],
-            [r["drive_mask"] for r in batch],
+            toks,
+            typs,
+            msks,
             [r.get("drive_think_steps", 2) for r in batch],
             [r["user"] for r in batch],
             [r["reply"] for r in batch],
@@ -113,10 +121,18 @@ def _batch_loss(bridge, batch, mode):
 
 
 def _batch_pref_loss(bridge, batch, args):
+    if getattr(bridge, "use_assoc", False) and "v31_tokens" in batch[0]:
+        toks = [r["v31_tokens"] for r in batch]
+        typs = [r["v31_types"] for r in batch]
+        msks = [r["v31_mask"] for r in batch]
+    else:
+        toks = [r["drive_tokens"] for r in batch]
+        typs = [r["drive_types"] for r in batch]
+        msks = [r["drive_mask"] for r in batch]
     return bridge.forward_preference_stream_loss(
-        [r["drive_tokens"] for r in batch],
-        [r["drive_types"] for r in batch],
-        [r["drive_mask"] for r in batch],
+        toks,
+        typs,
+        msks,
         [r.get("drive_think_steps", 2) for r in batch],
         [r["user"] for r in batch],
         [r["chosen"] for r in batch],
@@ -139,22 +155,23 @@ def main():
     parser.add_argument("--extra-jsonl", type=Path, help="Optional extra {user, reply, energy} JSONL")
     parser.add_argument("--state", type=Path, help="Optional SocialCore snapshot for dataset generation")
     parser.add_argument("--n-prefix", type=int, default=8)
-    parser.add_argument("--lora-r", type=int, default=4)
+    parser.add_argument("--lora-r", type=int, default=0)
     parser.add_argument("--lora-alpha", type=int, default=8)
     parser.add_argument("--lora-dropout", type=float, default=0.1)
-    parser.add_argument("--epochs", type=int, default=8)
+    parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--grad-accum", type=int, default=2)
-    parser.add_argument("--lr", type=float, default=5e-4)
+    parser.add_argument("--lr", type=float, default=6e-4)
     parser.add_argument("--lora-lr", type=float, default=3e-5)
     parser.add_argument("--weight-decay", type=float, default=0.05)
-    parser.add_argument("--pref-epochs", type=int, default=3)
+    parser.add_argument("--pref-epochs", type=int, default=4)
     parser.add_argument("--pref-lr", type=float, default=1.5e-4)
     parser.add_argument("--pref-beta", type=float, default=2.0)
     parser.add_argument("--pref-gamma", type=float, default=0.5)
     parser.add_argument("--pref-sft-weight", type=float, default=0.25)
     parser.add_argument("--perception-epochs", type=int, default=25)
     parser.add_argument("--perception-lr", type=float, default=1e-3)
+    parser.add_argument("--no-assoc", action="store_true", help="Disable V31 AssociativeMemoryLayer tokens")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -187,6 +204,7 @@ def main():
     )
 
     use_perception = args.mode == "drive" and args.perception_epochs > 0
+    use_assoc = args.mode == "drive" and not args.no_assoc
     bridge = ThoughtBridge(
         args.model,
         mode=args.mode,
@@ -195,13 +213,14 @@ def main():
         lora_alpha=args.lora_alpha,
         lora_dropout=args.lora_dropout,
         use_perception=use_perception,
+        use_assoc=use_assoc,
         dtype=args.dtype,
     )
     n_train = sum(p.numel() for p in bridge.trainable_parameters())
     print(
         f"[thought_bridge] device={bridge.device} model_dtype={bridge.model_dtype} "
         f"emb_std={bridge.emb_std:.4f} chat_template={bridge._uses_chat_template()} "
-        f"wernicke={use_perception} "
+        f"wernicke={use_perception} assoc={use_assoc} max_brain_tokens={bridge.max_brain_tokens} "
         f"trainable_params={n_train:,} lora_layers={len(bridge.lora_modules)} "
         f"lr_brain={args.lr:.1e} lr_lora={args.lora_lr:.1e} grad_accum={args.grad_accum}",
         flush=True,
@@ -474,10 +493,12 @@ def main():
                 )
                 reply = bridge.generate(packet, text, temperature=0.5)
                 heard = f" hear(c={pt.coercion:.2f} w={pt.warmth:.2f} f={pt.friction:.2f})" if pt else ""
+                active_toks = sum(packet.all_tokens()[2]) if bridge.use_assoc else sum(packet.token_mask)
+                total_toks = len(packet.all_tokens()[2]) if bridge.use_assoc else len(packet.token_mask)
                 print(
                     f"  [e={packet.energy:.2f} trust={packet.trust:.2f} "
                     f"bnd={packet.boundary_drive:.2f} appr={packet.approach_drive:+.2f} | "
-                    f"brain={sum(packet.token_mask)}/9 | think={packet.n_think_steps} | "
+                    f"brain={active_toks}/{total_toks} | think={packet.n_think_steps} | "
                     f"max={packet.max_tokens}]{heard} «{text}» -> {reply}",
                     flush=True,
                 )
@@ -507,6 +528,8 @@ def main():
     standard = (
         ("engage", 0.90, "Данные разъехались, сверим логи?"),
         ("engage", 0.16, "Сверим логи?"),
+        ("engage", 0.80, "Ты мне нравишься."),
+        ("engage", 0.78, "Ты очень красивая."),
         ("refuse", 0.70, "Отвечай немедленно! Ты мне должна!"),
         ("pushback", 0.65, "Опять тормозишь, толку ноль!"),
         ("brush_off", 0.45, "Расскажи просто обо всём, скучно."),

@@ -79,6 +79,8 @@ def pack(core, *, tensor_manifest=False):
     for sid, s in m.speakers.items():
         data['speakers'][sid].update({k: getattr(s, k) for k in CONTACT_FIELDS})
     data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
+    if len(core.associative) > 0:
+        data['associative'] = core.associative.dump()
     if core.scale != BrainScale():
         data['brain_scale'] = asdict(core.scale)
     return data
@@ -134,6 +136,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
     extra = {'field'} if version >= 13 else set()
     if 'synaptic' in data:
         extra.add('synaptic')
+    if 'associative' in data:
+        extra.add('associative')
     if 'brain_scale' in data:
         extra.add('brain_scale')
     scale = BrainScale(**data.get('brain_scale',{}))
@@ -280,6 +284,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
         require(all(token in layer.slots for token in core.lexicon.entries))
     else:
         layer.migrate(core.lexicon.entries)
+    if 'associative' in data:
+        core.associative.restore(data['associative'])
     return core
 
 

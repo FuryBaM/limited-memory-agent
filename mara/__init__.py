@@ -12,6 +12,7 @@ from .core import SocialCore
 from .broca import render
 from .frames import BrocaFrames
 from .report import render_self_report
+from .associative import AssociativeMemoryLayer, AssociativeRecall, D_ASSOC
 from .perception import (
     D_PERCEPTION,
     PERCEPTION_LABELS,
@@ -19,6 +20,7 @@ from .perception import (
     perception_to_features,
 )
 from .thought import (
+    BRAIN_TYPE_ASSOC,
     BRAIN_TYPE_POLICY,
     BRAIN_TYPE_STATE,
     BRAIN_TYPE_SYN_HOT,
@@ -27,7 +29,9 @@ from .thought import (
     D_BRAIN_TOKEN,
     D_THOUGHT,
     DriveThoughtPacket,
+    MAX_ASSOC_TOKENS,
     MAX_BRAIN_TOKENS,
+    MAX_V31_TOKENS,
     ThoughtPacket,
     build_brain_thought_packet,
     build_drive_thought_packet,

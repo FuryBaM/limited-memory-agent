@@ -18,6 +18,7 @@ from .thought import (
     D_BRAIN_TOKEN,
     D_THOUGHT,
     MAX_BRAIN_TOKENS,
+    MAX_V31_TOKENS,
     N_BRAIN_TYPES,
     ThoughtPacket,
     build_brain_thought_packet,
@@ -281,6 +282,7 @@ class ThoughtBridge:
         d_brain=D_BRAIN_TOKEN,
         max_brain_tokens=MAX_BRAIN_TOKENS,
         use_perception=False,
+        use_assoc=False,
         dtype="auto",
         emb_std=None,
         device=None,
@@ -298,7 +300,12 @@ class ThoughtBridge:
         self.mode = mode
         self.d_thought = d_thought
         self.d_brain = d_brain
-        self.max_brain_tokens = max_brain_tokens
+        self.use_assoc = bool(use_assoc)
+        self.max_brain_tokens = (
+            MAX_V31_TOKENS
+            if (self.use_assoc and max_brain_tokens == MAX_BRAIN_TOKENS)
+            else max_brain_tokens
+        )
         self.n_prefix = n_prefix
         self.lora_r = lora_r
         self.lora_alpha = lora_alpha
@@ -356,7 +363,7 @@ class ThoughtBridge:
                 d_brain=d_brain,
                 hidden_size=hidden_size,
                 n_types=N_BRAIN_TYPES,
-                max_tokens=max_brain_tokens,
+                max_tokens=self.max_brain_tokens,
                 out_scale=self.emb_std,
             )
             self.thinker = LatentThinker(hidden_size, out_scale=self.emb_std)
@@ -835,9 +842,13 @@ class ThoughtBridge:
                 prefix = self.projector(z).to(tok_embeds.dtype)
                 cur_embeds = torch.cat([prefix, tok_embeds], dim=1)
             else:
-                b_tok = torch.tensor([packet.tokens], dtype=torch.float32, device=self.device)
-                b_typ = torch.tensor([packet.token_types], dtype=torch.long, device=self.device)
-                b_msk = torch.tensor([packet.token_mask], dtype=torch.long, device=self.device)
+                if getattr(self, "use_assoc", False) and hasattr(packet, "all_tokens"):
+                    toks, typs, msk = packet.all_tokens()
+                else:
+                    toks, typs, msk = packet.tokens, packet.token_types, packet.token_mask
+                b_tok = torch.tensor([toks], dtype=torch.float32, device=self.device)
+                b_typ = torch.tensor([typs], dtype=torch.long, device=self.device)
+                b_msk = torch.tensor([msk], dtype=torch.long, device=self.device)
                 p_ids = self.tokenizer.encode(
                     self._format_input_text(user_text, history), add_special_tokens=False
                 )
@@ -846,7 +857,7 @@ class ThoughtBridge:
                 emb_dtype = prompt_embeds.dtype
                 brain_all = self.brain_encoder(b_tok, b_typ, b_msk).to(emb_dtype)
                 # Drop masked-out brain slots at batch=1 so no padding mask is needed in KV decode.
-                active_idx = [i for i, m in enumerate(packet.token_mask) if m]
+                active_idx = [i for i, m in enumerate(msk) if m]
                 if not active_idx:
                     active_idx = [0]
                 brain_embeds = brain_all[:, active_idx, :]
@@ -938,11 +949,13 @@ class ThoughtBridge:
             }
         else:
             has_perc = self.perception_head is not None
-            ver = 30 if has_perc else (29 if self.mode == "drive" else 28)
+            has_assoc = getattr(self, "use_assoc", False)
+            ver = 31 if has_assoc else (30 if has_perc else (29 if self.mode == "drive" else 28))
             meta = {
                 "version": ver,
                 "mode": self.mode,
                 "use_perception": has_perc,
+                "use_assoc": has_assoc,
                 "d_perception": D_PERCEPTION if has_perc else 0,
                 "base_model": self.model_name,
                 "d_thought": self.d_thought,
@@ -967,6 +980,7 @@ class ThoughtBridge:
         out_dir = path if path.is_dir() else path.parent
         meta = json.loads((out_dir / "thought_bridge.json").read_text(encoding="utf-8"))
         ver = meta.get("version")
+        use_assoc = False
         if ver == 27:
             mode = "legacy"
             use_perception = False
@@ -979,6 +993,10 @@ class ThoughtBridge:
         elif ver == 30:
             mode = meta.get("mode", "drive")
             use_perception = bool(meta.get("use_perception", True))
+        elif ver == 31:
+            mode = meta.get("mode", "drive")
+            use_perception = bool(meta.get("use_perception", True))
+            use_assoc = bool(meta.get("use_assoc", True))
         else:
             raise ValueError("unsupported ThoughtBridge version")
         bridge = cls(
@@ -992,6 +1010,7 @@ class ThoughtBridge:
             d_brain=meta.get("d_brain", D_BRAIN_TOKEN),
             max_brain_tokens=meta.get("max_brain_tokens", MAX_BRAIN_TOKENS),
             use_perception=use_perception,
+            use_assoc=use_assoc,
             dtype=dtype,
             emb_std=meta.get("emb_std"),
             device=device,

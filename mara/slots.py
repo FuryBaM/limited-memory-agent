@@ -23,6 +23,7 @@ class BrainScale:
     synaptic_v: int = 500
     d_core: int = 32
     d_plast: int = 8
+    assoc_cap: int = 256
 
     def __post_init__(self):
         for f in fields(self):
@@ -236,6 +237,8 @@ def scale_brain(core, new_scale):
         backend=core.backend,
     )
     core.field.active_limit = new_scale.active_cap
+    if hasattr(core, "associative") and new_scale.assoc_cap > core.associative.capacity:
+        core.associative = core.associative.resized(new_scale.assoc_cap)
     core.synaptic = core.lexicon.synaptic = layer
     layer.on_evict = core.lexicon.evict
     core.field.bind_synaptic(layer)

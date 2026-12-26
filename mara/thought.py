@@ -11,11 +11,14 @@ from .frames import ACTIONS
 D_THOUGHT = 64
 D_BRAIN_TOKEN = 48
 MAX_BRAIN_TOKENS = 9  # 1 state + 4 synaptic_input + 2 synaptic_hot + 2 policy_memory
+MAX_ASSOC_TOKENS = 2
+MAX_V31_TOKENS = MAX_BRAIN_TOKENS + MAX_ASSOC_TOKENS
 BRAIN_TYPE_STATE = 0
 BRAIN_TYPE_SYN_INPUT = 1
 BRAIN_TYPE_SYN_HOT = 2
 BRAIN_TYPE_POLICY = 3
-N_BRAIN_TYPES = 4
+BRAIN_TYPE_ASSOC = 4
+N_BRAIN_TYPES = 5
 
 ENERGY_BANDS = ("low", "mid", "high")
 STRESS_BANDS = ("calm", "strained", "overload")
@@ -65,6 +68,17 @@ class DriveThoughtPacket:
     boundary_drive: float
     approach_drive: float
     initiative_drive: float
+    assoc_tokens: tuple[tuple[float, ...], ...] = ()
+    assoc_mask: tuple[int, ...] = ()
+    assoc_resonance: float = 0.0
+    assoc_valence: float = 0.0
+
+    def all_tokens(self):
+        return (
+            self.tokens + self.assoc_tokens,
+            self.token_types + (BRAIN_TYPE_ASSOC,) * len(self.assoc_tokens),
+            self.token_mask + self.assoc_mask,
+        )
 
 
 def _clamp(x, lo=-1.0, hi=1.0):
@@ -532,6 +546,22 @@ def _compute_drive_think_steps(
     return 4 if hard else 3
 
 
+def _assoc_brain_token(sim: float, trace, resonance: float) -> tuple[float, ...]:
+    cue_16 = _fold_norm(trace.cue, 16)
+    imp_16 = _fold_norm(trace.imprint, 16)
+    stats = [
+        _clamp(trace.valence, -1.0, 1.0),
+        _clamp(trace.trust_bias, 0.0, 1.0),
+        _clamp(trace.energy_bias, 0.0, 1.0),
+        _clamp(sim, 0.0, 1.0),
+        math.tanh(max(0.0, float(trace.heat)) / 5.0),
+        math.tanh(max(0, int(trace.obs)) / 10.0),
+        _clamp(resonance, 0.0, 1.0),
+        1.0,
+    ] + [0.0] * 8
+    return tuple(cue_16 + imp_16 + stats)
+
+
 def build_drive_thought_packet(
     core, sid, decision=None, *, initiative=False
 ) -> DriveThoughtPacket:
@@ -598,6 +628,22 @@ def build_drive_thought_packet(
         types.append(BRAIN_TYPE_POLICY)
         mask.append(0)
 
+    recall = getattr(core.field, "last_recall", None)
+    assoc_tokens = []
+    assoc_mask = []
+    assoc_res = 0.0
+    assoc_val = 0.0
+    if recall is not None and recall.matches:
+        assoc_res = _clamp(recall.resonance, 0.0, 1.0)
+        assoc_val = _clamp(recall.valence, -1.0, 1.0)
+        for sim, tr in recall.matches[:MAX_ASSOC_TOKENS]:
+            assoc_tokens.append(_assoc_brain_token(sim, tr, assoc_res))
+            assoc_mask.append(1)
+    while len(assoc_tokens) < MAX_ASSOC_TOKENS:
+        assoc_tokens.append(zeros)
+        assoc_mask.append(0)
+
+    approach_drive = _clamp(info["approach_drive"] + 0.15 * assoc_val * assoc_res, -1.0, 1.0)
     return DriveThoughtPacket(
         tokens=tuple(tokens),
         token_types=tuple(types),
@@ -612,6 +658,10 @@ def build_drive_thought_packet(
         energy=info["energy"],
         trust=info["trust"],
         boundary_drive=info["boundary_drive"],
-        approach_drive=info["approach_drive"],
+        approach_drive=approach_drive,
         initiative_drive=info["initiative_drive"],
+        assoc_tokens=tuple(assoc_tokens),
+        assoc_mask=tuple(assoc_mask),
+        assoc_resonance=assoc_res,
+        assoc_valence=assoc_val,
     )

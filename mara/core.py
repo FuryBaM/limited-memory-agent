@@ -13,6 +13,7 @@ from .synaptic import SynapticTokenLayer
 from .memory import DualMemory, Speaker, SPEECH_RESERVE
 from .frames import BrocaFrames, SLOT
 from . import legacy, snapshot, idle, broca, thought
+from .associative import AssociativeMemoryLayer, D_ASSOC, _fold_norm as _assoc_fold_norm
 from .tactics import SpeakerTactics
 from .signals import AXES, ChannelState, read_signal
 from .outcome import Baseline
@@ -43,6 +44,8 @@ class SocialCore:
         )
         self.broca_frames.frozen = frozen
         self.synaptic = SynapticTokenLayer(backend=self.backend,seed=seed)
+        self.associative = AssociativeMemoryLayer(capacity=scale.assoc_cap, frozen=frozen)
+        self._last_cue = {}
         self.scale = BrainScale()
         for table in (self.memory.fast, self.field._zones['active'], self.lexicon._entries,
                       self.habits._entries, self.self_regulation._slots,
@@ -67,6 +70,7 @@ class SocialCore:
         state = self.idle
         state.ticks += 1
         self.synaptic.decay()
+        self.associative.decay()
         self.field.last_action = self.field.last_zone = self.field.prev_delta = None
         self.field.delta_reason = 'neutral'
         self.reconfig_cost = 0.
@@ -249,6 +253,7 @@ class SocialCore:
 
     def new_session(self,speaker_id):
         identity(speaker_id)
+        self._last_cue.pop(speaker_id, None)
         s = self.memory.speakers[speaker_id]
         s.pending = None
         s.pending_turn = None
@@ -282,6 +287,7 @@ class SocialCore:
             self.self_regulation.tick()
         self.lexicon.tick()
         self.synaptic.decay(.995,1.)
+        self.associative.decay()
         if not self.field.frozen:
             self.habits.tick()
         if s is None:
@@ -321,6 +327,32 @@ class SocialCore:
             elif legacy.is_world_id(sid):
                 s.channel_only = True
             result = self._turn(obs,s,nodes,signal,tokens)
+            if obs.channel != 'feedback' and not s.locked:
+                p_vec = self.field.perception_vec
+                tok_vec = self.field.token_vector
+                if p_vec is not None and any(p_vec):
+                    cur_vec = _assoc_fold_norm(p_vec, D_ASSOC)
+                elif tok_vec is not None and any(tok_vec.data):
+                    cur_vec = _assoc_fold_norm(tok_vec.data, D_ASSOC)
+                else:
+                    cur_vec = None
+                if cur_vec is not None and any(cur_vec):
+                    self.field.last_recall = self.associative.recall(cur_vec, top_k=2)
+                    prev_cue = self._last_cue.get(sid)
+                    if prev_cue is not None:
+                        p_scores = self.field.perception_scores
+                        if self.field.prev_delta is not None:
+                            a_delta = self.field.prev_delta
+                        elif isinstance(p_scores, dict):
+                            a_delta = float(p_scores.get('p_warmth', 0.0)) - max(
+                                float(p_scores.get('p_coercion', 0.0)),
+                                float(p_scores.get('p_pressure', 0.0)),
+                                float(p_scores.get('p_friction', 0.0)),
+                            )
+                        else:
+                            a_delta = 0.15 if (result.allow_speech and result.intent != 'refuse') else -0.25
+                        self.associative.bind(prev_cue, cur_vec, a_delta, trust=s.trust, energy=self.energy)
+                    self._last_cue[sid] = cur_vec
             if self.idle.waiting == sid and (s.locked or s.cold or s.channel_only):
                 self.idle.waiting, self.idle.age, self.idle.frame_id = None, 0, None
             if dialogue:
