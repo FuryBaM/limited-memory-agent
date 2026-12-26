@@ -12,7 +12,20 @@ from .core import SocialCore
 from .broca import render
 from .frames import BrocaFrames
 from .report import render_self_report
-from .thought import D_THOUGHT, ThoughtPacket, build_thought_packet, build_thought_vector
+from .thought import (
+    BRAIN_TYPE_POLICY,
+    BRAIN_TYPE_STATE,
+    BRAIN_TYPE_SYN_HOT,
+    BRAIN_TYPE_SYN_INPUT,
+    BrainThoughtPacket,
+    D_BRAIN_TOKEN,
+    D_THOUGHT,
+    MAX_BRAIN_TOKENS,
+    ThoughtPacket,
+    build_brain_thought_packet,
+    build_thought_packet,
+    build_thought_vector,
+)
 
 
 def respond(core, packet, renderer=None):

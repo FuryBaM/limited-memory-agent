@@ -1,4 +1,4 @@
-"""PyTorch Mind-to-Speech Soft-Prompt + pure-PyTorch LoRA bridge for Mara V27.
+"""PyTorch Mind-to-Speech bridges for Mara V27 (soft-prompt) and V28 (brain stream + latent thinker).
 
 This module is intentionally NOT imported by mara/__init__.py so the core stays
 zero-dependency. Import it only when training or running with a pretrained LM.
@@ -8,7 +8,15 @@ import math
 from pathlib import Path
 
 from .contracts import ObservationInput
-from .thought import D_THOUGHT, ThoughtPacket, build_thought_packet
+from .thought import (
+    D_BRAIN_TOKEN,
+    D_THOUGHT,
+    MAX_BRAIN_TOKENS,
+    N_BRAIN_TYPES,
+    ThoughtPacket,
+    build_brain_thought_packet,
+    build_thought_packet,
+)
 
 
 def _require_torch():
@@ -31,11 +39,28 @@ def format_prompt(user_text: str) -> str:
     return f"Собеседник: {text}\nМара:"
 
 
+def format_dialogue_prompt(user_text: str, history=()) -> str:
+    if not history:
+        return format_prompt(user_text)
+    parts = []
+    for pair in tuple(history)[-2:]:
+        if not pair:
+            continue
+        u = str(pair[0]).strip() if len(pair) > 0 else ""
+        m = str(pair[1]).strip() if len(pair) > 1 else ""
+        if u:
+            parts.append(f"Собеседник: {u}\n")
+        if m:
+            parts.append(f"Мара: {m}\n")
+    parts.append(format_prompt(user_text))
+    return "".join(parts)
+
+
 def _make_lora_class():
     torch, nn, _ = _require_torch()
 
     class LoRALinear(nn.Module):
-        def __init__(self, base, r=8, alpha=16, dropout=0.05):
+        def __init__(self, base, r=8, alpha=16, dropout=0.08):
             super().__init__()
             self.base = base
             for p in self.base.parameters():
@@ -54,8 +79,9 @@ def _make_lora_class():
             nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))
 
         def forward(self, x):
-            delta = (self.dropout(x) @ self.lora_A @ self.lora_B) * self.scale
-            return self.base(x) + delta
+            dropped = self.dropout(x).float()
+            delta = (dropped @ self.lora_A.float() @ self.lora_B.float()) * self.scale
+            return self.base(x) + delta.to(x.dtype)
 
     return LoRALinear
 
@@ -84,7 +110,72 @@ def _make_projector_class():
     return ThoughtProjector
 
 
-def inject_lora(model, r=8, alpha=16, target_names=("c_attn", "c_proj", "q_proj", "v_proj", "o_proj")):
+def _make_brain_stream_classes():
+    torch, nn, _ = _require_torch()
+
+    class BrainSignalEncoder(nn.Module):
+        def __init__(
+            self,
+            d_brain=D_BRAIN_TOKEN,
+            hidden_size=896,
+            n_types=N_BRAIN_TYPES,
+            max_tokens=MAX_BRAIN_TOKENS,
+            dropout=0.1,
+            out_scale=0.1,
+        ):
+            super().__init__()
+            self.d_brain = d_brain
+            self.hidden_size = hidden_size
+            self.max_tokens = max_tokens
+            self.out_scale = out_scale
+            self.mlp = nn.Sequential(
+                nn.Linear(d_brain, 256),
+                nn.GELU(),
+                nn.LayerNorm(256),
+                nn.Dropout(dropout),
+                nn.Linear(256, hidden_size),
+            )
+            self.type_emb = nn.Embedding(n_types, hidden_size)
+            self.pos_emb = nn.Embedding(max_tokens, hidden_size)
+            self.norm = nn.LayerNorm(hidden_size)
+
+        def forward(self, tokens, token_types, token_mask):
+            bsz, n_tok, _ = tokens.shape
+            pos = torch.arange(n_tok, device=tokens.device).unsqueeze(0).expand(bsz, n_tok)
+            h = self.mlp(tokens) + self.type_emb(token_types) + self.pos_emb(pos)
+            h = self.norm(h) * self.out_scale
+            return h * token_mask.unsqueeze(-1).to(h.dtype)
+
+    class LatentThinker(nn.Module):
+        def __init__(self, hidden_size, dropout=0.1, out_scale=0.1):
+            super().__init__()
+            self.hidden_size = hidden_size
+            self.out_scale = out_scale
+            self.think_start = nn.Parameter(torch.randn(1, 1, hidden_size) * 0.02)
+            self.speak_start = nn.Parameter(torch.randn(1, 1, hidden_size) * 0.02)
+            mid = max(16, hidden_size // 2)
+            self.proj = nn.Sequential(
+                nn.LayerNorm(hidden_size),
+                nn.Linear(hidden_size, mid),
+                nn.GELU(),
+                nn.Dropout(dropout),
+                nn.Linear(mid, hidden_size),
+            )
+            self.out_norm = nn.LayerNorm(hidden_size)
+
+        def next_embedding(self, h_last):
+            return self.out_norm(h_last + self.proj(h_last)) * self.out_scale
+
+    return BrainSignalEncoder, LatentThinker
+
+
+def inject_lora(
+    model,
+    r=8,
+    alpha=16,
+    dropout=0.08,
+    target_names=("c_attn", "c_proj", "q_proj", "k_proj", "v_proj", "o_proj"),
+):
     """Freeze base model and wrap matching Linear / GPT-2 Conv1D layers with LoRA."""
     _, nn, _ = _require_torch()
     for p in model.parameters():
@@ -101,7 +192,7 @@ def inject_lora(model, r=8, alpha=16, target_names=("c_attn", "c_proj", "q_proj"
             if name in targets and (
                 isinstance(child, nn.Linear) or child.__class__.__name__ == "Conv1D"
             ):
-                setattr(parent, name, LoRALinear(child, r=r, alpha=alpha))
+                setattr(parent, name, LoRALinear(child, r=r, alpha=alpha, dropout=dropout))
                 wrapped.append(full)
             else:
                 _walk(child, full)
@@ -111,28 +202,38 @@ def inject_lora(model, r=8, alpha=16, target_names=("c_attn", "c_proj", "q_proj"
 
 
 class ThoughtBridge:
-    """Connects SocialCore's 64-dim ThoughtPacket to a causal LM via soft prompts + LoRA."""
+    """Connects SocialCore's thought packets to a causal LM via V27 soft-prompt or V28 brain stream + latent thinker."""
 
     def __init__(
         self,
         model_name="ai-forever/rugpt3small_based_on_gpt2",
         *,
+        mode="legacy",
         n_prefix=8,
         lora_r=8,
         lora_alpha=16,
+        lora_dropout=0.08,
         d_thought=D_THOUGHT,
+        d_brain=D_BRAIN_TOKEN,
+        max_brain_tokens=MAX_BRAIN_TOKENS,
         device=None,
         model=None,
         tokenizer=None,
     ):
+        if mode not in ("legacy", "stream"):
+            raise ValueError(f"unsupported ThoughtBridge mode: {mode}")
         torch, _, _ = _require_torch()
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.model_name = model_name
+        self.mode = mode
         self.d_thought = d_thought
+        self.d_brain = d_brain
+        self.max_brain_tokens = max_brain_tokens
         self.n_prefix = n_prefix
         self.lora_r = lora_r
         self.lora_alpha = lora_alpha
+        self.lora_dropout = lora_dropout
         self.device = torch.device(
             device if device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
@@ -140,26 +241,98 @@ class ThoughtBridge:
         if self.tokenizer.pad_token_id is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
         self.model = model or AutoModelForCausalLM.from_pretrained(model_name)
-        self.lora_modules = inject_lora(self.model, r=lora_r, alpha=lora_alpha)
+        self.lora_modules = inject_lora(
+            self.model, r=lora_r, alpha=lora_alpha, dropout=lora_dropout
+        )
         hidden_size = getattr(self.model.config, "hidden_size", None) or getattr(
             self.model.config, "n_embd"
         )
-        ThoughtProjector = _make_projector_class()
-        self.projector = ThoughtProjector(d_thought, hidden_size, n_prefix=n_prefix)
+        if self.mode == "legacy":
+            ThoughtProjector = _make_projector_class()
+            self.projector = ThoughtProjector(d_thought, hidden_size, n_prefix=n_prefix)
+            self.brain_encoder = None
+            self.thinker = None
+            self.projector.to(self.device)
+        else:
+            BrainSignalEncoder, LatentThinker = _make_brain_stream_classes()
+            self.projector = None
+            self.brain_encoder = BrainSignalEncoder(
+                d_brain=d_brain,
+                hidden_size=hidden_size,
+                n_types=N_BRAIN_TYPES,
+                max_tokens=max_brain_tokens,
+            )
+            self.thinker = LatentThinker(hidden_size)
+            self.brain_encoder.to(self.device)
+            self.thinker.to(self.device)
         self.model.to(self.device)
-        self.projector.to(self.device)
 
     def trainable_parameters(self):
-        params = list(self.projector.parameters())
+        params = []
+        if self.projector is not None:
+            params.extend(self.projector.parameters())
+        if self.brain_encoder is not None:
+            params.extend(self.brain_encoder.parameters())
+        if self.thinker is not None:
+            params.extend(self.thinker.parameters())
         params.extend(p for p in self.model.parameters() if p.requires_grad)
         return params
 
     def train_mode(self, mode=True):
-        self.projector.train(mode)
+        if self.projector is not None:
+            self.projector.train(mode)
+        if self.brain_encoder is not None:
+            self.brain_encoder.train(mode)
+        if self.thinker is not None:
+            self.thinker.train(mode)
         self.model.train(mode)
 
+    def _adapter_state(self):
+        tensors = {}
+        if self.mode == "legacy":
+            for k, v in self.projector.state_dict().items():
+                tensors[f"projector.{k}"] = v.detach().cpu().clone().contiguous()
+        else:
+            for k, v in self.brain_encoder.state_dict().items():
+                tensors[f"brain_encoder.{k}"] = v.detach().cpu().clone().contiguous()
+            for k, v in self.thinker.state_dict().items():
+                tensors[f"thinker.{k}"] = v.detach().cpu().clone().contiguous()
+        for name, param in self.model.named_parameters():
+            if param.requires_grad and ("lora_A" in name or "lora_B" in name):
+                tensors[f"lora.{name}"] = param.detach().cpu().clone().contiguous()
+        return tensors
+
+    def load_adapter_state(self, tensors):
+        if self.projector is not None:
+            proj_sd = {
+                k[len("projector.") :]: v
+                for k, v in tensors.items()
+                if k.startswith("projector.")
+            }
+            self.projector.load_state_dict(proj_sd)
+        if self.brain_encoder is not None:
+            enc_sd = {
+                k[len("brain_encoder.") :]: v
+                for k, v in tensors.items()
+                if k.startswith("brain_encoder.")
+            }
+            self.brain_encoder.load_state_dict(enc_sd)
+        if self.thinker is not None:
+            th_sd = {
+                k[len("thinker.") :]: v
+                for k, v in tensors.items()
+                if k.startswith("thinker.")
+            }
+            self.thinker.load_state_dict(th_sd)
+        named = dict(self.model.named_parameters())
+        for k, v in tensors.items():
+            if k.startswith("lora."):
+                pname = k[len("lora.") :]
+                if pname in named:
+                    named[pname].data.copy_(v.to(named[pname].device, dtype=named[pname].dtype))
+
     def forward_loss(self, z_thought, user_texts, target_replies):
-        torch, _, F = _require_torch()
+        torch, _, _ = _require_torch()
         if not torch.is_tensor(z_thought):
             z_thought = torch.tensor(z_thought, dtype=torch.float32)
         z_thought = z_thought.to(self.device)
@@ -197,56 +370,212 @@ class ThoughtBridge:
         out = self.model(inputs_embeds=embeds, attention_mask=full_mask, labels=full_labels)
         return out.loss
 
-    def generate(self, packet: ThoughtPacket, user_text: str, *, temperature=0.65, top_p=0.9) -> str:
+    def forward_loss_stream(
+        self,
+        brain_tokens,
+        brain_types,
+        brain_mask,
+        n_think_steps,
+        user_texts,
+        target_replies,
+        histories=None,
+    ):
+        torch, _, _ = _require_torch()
+        if self.mode != "stream":
+            raise RuntimeError("forward_loss_stream requires mode='stream'")
+
+        b_tok = (
+            brain_tokens.to(self.device, dtype=torch.float32)
+            if torch.is_tensor(brain_tokens)
+            else torch.tensor(brain_tokens, dtype=torch.float32, device=self.device)
+        )
+        b_typ = (
+            brain_types.to(self.device, dtype=torch.long)
+            if torch.is_tensor(brain_types)
+            else torch.tensor(brain_types, dtype=torch.long, device=self.device)
+        )
+        b_msk = (
+            brain_mask.to(self.device, dtype=torch.long)
+            if torch.is_tensor(brain_mask)
+            else torch.tensor(brain_mask, dtype=torch.long, device=self.device)
+        )
+        bsz = b_tok.shape[0]
+        eos_id = self.tokenizer.eos_token_id
+        pad_id = self.tokenizer.pad_token_id
+        if histories is None:
+            histories = [() for _ in range(bsz)]
+
+        p_seqs = [
+            self.tokenizer.encode(format_dialogue_prompt(u, h), add_special_tokens=False)
+            for u, h in zip(user_texts, histories, strict=True)
+        ]
+        r_seqs = []
+        for reply in target_replies:
+            r_ids = self.tokenizer.encode(" " + reply.strip(), add_special_tokens=False)
+            if eos_id is not None:
+                r_ids = r_ids + [eos_id]
+            r_seqs.append(r_ids)
+
+        max_p = max(1, max(len(s) for s in p_seqs))
+        max_r = max(1, max(len(s) for s in r_seqs))
+
+        # Left-pad prompts so every sequence ends cleanly right before <think_start>.
+        p_ids = torch.full((bsz, max_p), pad_id, dtype=torch.long, device=self.device)
+        p_mask = torch.zeros((bsz, max_p), dtype=torch.long, device=self.device)
+        for i, s in enumerate(p_seqs):
+            if s:
+                p_ids[i, max_p - len(s) :] = torch.tensor(s, dtype=torch.long, device=self.device)
+                p_mask[i, max_p - len(s) :] = 1
+
+        r_ids_t = torch.full((bsz, max_r), pad_id, dtype=torch.long, device=self.device)
+        r_mask = torch.zeros((bsz, max_r), dtype=torch.long, device=self.device)
+        r_labels = torch.full((bsz, max_r), -100, dtype=torch.long, device=self.device)
+        for i, s in enumerate(r_seqs):
+            r_ids_t[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
+            r_mask[i, : len(s)] = 1
+            r_labels[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
+
+        emb_layer = self.model.get_input_embeddings()
+        prompt_embeds = emb_layer(p_ids)
+        emb_dtype = prompt_embeds.dtype
+        brain_embeds = self.brain_encoder(b_tok, b_typ, b_msk).to(emb_dtype)
+        think_start = self.thinker.think_start.expand(bsz, 1, -1).to(emb_dtype)
+        speak_start = self.thinker.speak_start.expand(bsz, 1, -1).to(emb_dtype)
+
+        cur_embeds = torch.cat([brain_embeds, prompt_embeds, think_start], dim=1)
+        cur_mask = torch.cat(
+            [b_msk, p_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device)],
+            dim=1,
+        )
+
+        if isinstance(n_think_steps, int):
+            steps = max(1, min(4, n_think_steps))
+        else:
+            steps = max(1, min(4, int(max(n_think_steps))))
+
+        # Run silent recurrent continuous thought steps without KV cache for autograd safety.
+        for _ in range(steps):
+            out = self.model(
+                inputs_embeds=cur_embeds,
+                attention_mask=cur_mask,
+                output_hidden_states=True,
+                use_cache=False,
+            )
+            h_last = out.hidden_states[-1][:, -1, :].float()
+            thought_emb = self.thinker.next_embedding(h_last).to(emb_dtype).unsqueeze(1)
+            cur_embeds = torch.cat([cur_embeds, thought_emb], dim=1)
+            cur_mask = torch.cat(
+                [cur_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device)],
+                dim=1,
+            )
+
+        reply_embeds = emb_layer(r_ids_t)
+        full_embeds = torch.cat([cur_embeds, speak_start, reply_embeds], dim=1)
+        full_mask = torch.cat(
+            [cur_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device), r_mask],
+            dim=1,
+        )
+        prefix_len = cur_embeds.shape[1] + 1
+        prefix_labels = torch.full((bsz, prefix_len), -100, dtype=torch.long, device=self.device)
+        full_labels = torch.cat([prefix_labels, r_labels], dim=1)
+
+        out = self.model(
+            inputs_embeds=full_embeds,
+            attention_mask=full_mask,
+            labels=full_labels,
+            use_cache=False,
+        )
+        return out.loss.float()
+
+    def _sample_next(self, logits, temperature, top_p):
         torch, _, F = _require_torch()
+        if temperature <= 0:
+            return int(torch.argmax(logits, dim=-1).item())
+        logits = logits / temperature
+        probs = F.softmax(logits, dim=-1)
+        sorted_probs, sorted_idx = torch.sort(probs, descending=True)
+        cdf = torch.cumsum(sorted_probs, dim=-1)
+        remove = cdf > top_p
+        remove[..., 1:] = remove[..., :-1].clone()
+        remove[..., 0] = False
+        sorted_probs[remove] = 0.0
+        sorted_probs = sorted_probs / sorted_probs.sum(dim=-1, keepdim=True)
+        pick = torch.multinomial(sorted_probs, num_samples=1)
+        return int(sorted_idx.gather(-1, pick).item())
+
+    def generate(self, packet, user_text: str, *, history=(), temperature=0.65, top_p=0.9) -> str:
+        torch, _, _ = _require_torch()
         self.train_mode(False)
         with torch.no_grad():
-            z = torch.tensor([packet.vector], dtype=torch.float32, device=self.device)
-            p_ids = self.tokenizer.encode(format_prompt(user_text), add_special_tokens=False)
-            input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
-            tok_embeds = self.model.get_input_embeddings()(input_ids)
-            prefix = self.projector(z).to(tok_embeds.dtype)
-            embeds = torch.cat([prefix, tok_embeds], dim=1)
+            emb_layer = self.model.get_input_embeddings()
+            if self.mode == "legacy" or isinstance(packet, ThoughtPacket):
+                z = torch.tensor([packet.vector], dtype=torch.float32, device=self.device)
+                p_ids = self.tokenizer.encode(format_prompt(user_text), add_special_tokens=False)
+                input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
+                tok_embeds = emb_layer(input_ids)
+                prefix = self.projector(z).to(tok_embeds.dtype)
+                cur_embeds = torch.cat([prefix, tok_embeds], dim=1)
+            else:
+                b_tok = torch.tensor([packet.tokens], dtype=torch.float32, device=self.device)
+                b_typ = torch.tensor([packet.token_types], dtype=torch.long, device=self.device)
+                b_msk = torch.tensor([packet.token_mask], dtype=torch.long, device=self.device)
+                p_ids = self.tokenizer.encode(
+                    format_dialogue_prompt(user_text, history), add_special_tokens=False
+                )
+                input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
+                prompt_embeds = emb_layer(input_ids)
+                emb_dtype = prompt_embeds.dtype
+                brain_all = self.brain_encoder(b_tok, b_typ, b_msk).to(emb_dtype)
+                # Drop masked-out brain slots at batch=1 so no padding mask is needed in KV decode.
+                active_idx = [i for i, m in enumerate(packet.token_mask) if m]
+                if not active_idx:
+                    active_idx = [0]
+                brain_embeds = brain_all[:, active_idx, :]
+                think_start = self.thinker.think_start.to(emb_dtype)
+                speak_start = self.thinker.speak_start.to(emb_dtype)
+                cur_embeds = torch.cat([brain_embeds, prompt_embeds, think_start], dim=1)
+                steps = max(1, min(4, int(packet.n_think_steps)))
+                for _ in range(steps):
+                    out = self.model(
+                        inputs_embeds=cur_embeds,
+                        output_hidden_states=True,
+                        use_cache=False,
+                    )
+                    h_last = out.hidden_states[-1][:, -1, :].float()
+                    thought_emb = self.thinker.next_embedding(h_last).to(emb_dtype).unsqueeze(1)
+                    cur_embeds = torch.cat([cur_embeds, thought_emb], dim=1)
+                cur_embeds = torch.cat([cur_embeds, speak_start], dim=1)
+
             eos_id = self.tokenizer.eos_token_id
             newline_ids = set(self.tokenizer.encode("\n", add_special_tokens=False))
             generated = []
             past = None
-            cur_embeds = embeds
             for _ in range(packet.max_tokens):
                 out = self.model(inputs_embeds=cur_embeds, past_key_values=past, use_cache=True)
                 past = out.past_key_values
                 logits = out.logits[:, -1, :].float()
-                if temperature <= 0:
-                    next_id = int(torch.argmax(logits, dim=-1).item())
-                else:
-                    logits = logits / temperature
-                    probs = F.softmax(logits, dim=-1)
-                    sorted_probs, sorted_idx = torch.sort(probs, descending=True)
-                    cdf = torch.cumsum(sorted_probs, dim=-1)
-                    remove = cdf > top_p
-                    remove[..., 1:] = remove[..., :-1].clone()
-                    remove[..., 0] = False
-                    sorted_probs[remove] = 0.0
-                    sorted_probs = sorted_probs / sorted_probs.sum(dim=-1, keepdim=True)
-                    pick = torch.multinomial(sorted_probs, num_samples=1)
-                    next_id = int(sorted_idx.gather(-1, pick).item())
+                next_id = self._sample_next(logits, temperature, top_p)
                 if next_id == eos_id or next_id in newline_ids:
                     break
                 generated.append(next_id)
                 next_t = torch.tensor([[next_id]], dtype=torch.long, device=self.device)
-                cur_embeds = self.model.get_input_embeddings()(next_t)
+                cur_embeds = emb_layer(next_t)
             text = self.tokenizer.decode(generated, skip_special_tokens=True)
             return text.split("\n", 1)[0].strip()
 
-    def respond_turn(self, core, sid: str, user_text: str, adapter):
+    def respond_turn(self, core, sid: str, user_text: str, adapter, *, history=()):
         """Run one synchronous SocialCore turn; call LLM ONLY when speech gate opens."""
         obs = ObservationInput(sid, features=adapter.extract(user_text))
         decision = core.process(obs)
         if not decision.allow_speech:
             return decision, ""
         plan = core.build_speech_plan(sid, decision)
-        packet = build_thought_packet(core, sid, plan)
-        text = self.generate(packet, user_text)
+        if getattr(self, "mode", "legacy") == "stream":
+            packet = build_brain_thought_packet(core, sid, plan)
+            text = self.generate(packet, user_text, history=history)
+        else:
+            packet = build_thought_packet(core, sid, plan)
+            text = self.generate(packet, user_text)
         if text:
             core.record_speech(sid, plan, text)
         return decision, text
@@ -256,23 +585,32 @@ class ThoughtBridge:
 
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        tensors = {
-            f"projector.{k}": v.detach().cpu().contiguous()
-            for k, v in self.projector.state_dict().items()
-        }
-        for name, param in self.model.named_parameters():
-            if param.requires_grad and ("lora_A" in name or "lora_B" in name):
-                tensors[f"lora.{name}"] = param.detach().cpu().contiguous()
+        tensors = self._adapter_state()
         save_file(tensors, str(out_dir / "thought_bridge.safetensors"))
-        meta = {
-            "version": 27,
-            "base_model": self.model_name,
-            "d_thought": self.d_thought,
-            "n_prefix": self.n_prefix,
-            "lora_r": self.lora_r,
-            "lora_alpha": self.lora_alpha,
-            "lora_modules": self.lora_modules,
-        }
+        if self.mode == "legacy":
+            meta = {
+                "version": 27,
+                "mode": "legacy",
+                "base_model": self.model_name,
+                "d_thought": self.d_thought,
+                "n_prefix": self.n_prefix,
+                "lora_r": self.lora_r,
+                "lora_alpha": self.lora_alpha,
+                "lora_modules": self.lora_modules,
+            }
+        else:
+            meta = {
+                "version": 28,
+                "mode": "stream",
+                "base_model": self.model_name,
+                "d_thought": self.d_thought,
+                "d_brain": self.d_brain,
+                "max_brain_tokens": self.max_brain_tokens,
+                "lora_r": self.lora_r,
+                "lora_alpha": self.lora_alpha,
+                "lora_dropout": self.lora_dropout,
+                "lora_modules": self.lora_modules,
+            }
         (out_dir / "thought_bridge.json").write_text(
             json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"
         )
@@ -285,25 +623,27 @@ class ThoughtBridge:
         path = Path(path)
         out_dir = path if path.is_dir() else path.parent
         meta = json.loads((out_dir / "thought_bridge.json").read_text(encoding="utf-8"))
-        if meta.get("version") != 27:
+        ver = meta.get("version")
+        if ver == 27:
+            mode = "legacy"
+        elif ver == 28:
+            mode = meta.get("mode", "stream")
+        else:
             raise ValueError("unsupported ThoughtBridge version")
         bridge = cls(
             model_name=meta["base_model"],
-            n_prefix=meta["n_prefix"],
+            mode=mode,
+            n_prefix=meta.get("n_prefix", 8),
             lora_r=meta["lora_r"],
             lora_alpha=meta["lora_alpha"],
-            d_thought=meta["d_thought"],
+            lora_dropout=meta.get("lora_dropout", 0.08),
+            d_thought=meta.get("d_thought", D_THOUGHT),
+            d_brain=meta.get("d_brain", D_BRAIN_TOKEN),
+            max_brain_tokens=meta.get("max_brain_tokens", MAX_BRAIN_TOKENS),
             device=device,
             model=model,
             tokenizer=tokenizer,
         )
         tensors = load_file(str(out_dir / "thought_bridge.safetensors"), device=str(bridge.device))
-        proj_sd = {k[len("projector.") :]: v for k, v in tensors.items() if k.startswith("projector.")}
-        bridge.projector.load_state_dict(proj_sd)
-        named = dict(bridge.model.named_parameters())
-        for k, v in tensors.items():
-            if k.startswith("lora."):
-                pname = k[len("lora.") :]
-                if pname in named:
-                    named[pname].data.copy_(v)
+        bridge.load_adapter_state(tensors)
         return bridge

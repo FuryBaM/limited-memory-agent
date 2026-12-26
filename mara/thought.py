@@ -1,13 +1,22 @@
-"""Deterministic Mind-to-Speech latent thought vector for Mara V27.
+"""Deterministic Mind-to-Speech latent thought signals for Mara V27/V28.
 
 Zero external dependencies: uses only stdlib and the active libmara/py Backend.
 """
 from dataclasses import dataclass
+from hashlib import blake2b
 import math
 
 from .frames import ACTIONS
 
 D_THOUGHT = 64
+D_BRAIN_TOKEN = 48
+MAX_BRAIN_TOKENS = 9  # 1 state + 4 synaptic_input + 2 synaptic_hot + 2 policy_memory
+BRAIN_TYPE_STATE = 0
+BRAIN_TYPE_SYN_INPUT = 1
+BRAIN_TYPE_SYN_HOT = 2
+BRAIN_TYPE_POLICY = 3
+N_BRAIN_TYPES = 4
+
 ENERGY_BANDS = ("low", "mid", "high")
 STRESS_BANDS = ("calm", "strained", "overload")
 SURPRISE_BANDS = ("low", "mid", "high")
@@ -29,6 +38,21 @@ class ThoughtPacket:
     reason: str
 
 
+@dataclass(frozen=True, slots=True)
+class BrainThoughtPacket:
+    tokens: tuple[tuple[float, ...], ...]
+    token_types: tuple[int, ...]
+    token_mask: tuple[int, ...]
+    n_think_steps: int
+    action: str
+    energy_band: str
+    max_tokens: int
+    salient_token: str | None
+    anchors: tuple[str, ...]
+    reason: str
+    vector: tuple[float, ...]
+
+
 def _clamp(x, lo=-1.0, hi=1.0):
     if not math.isfinite(x):
         return 0.0
@@ -40,9 +64,47 @@ def _one_hot(out, offset, choices, value):
         out[offset + choices.index(value)] = 1.0
 
 
-def build_thought_vector(core, sid, plan):
-    """Encode SocialCore's detached SpeechPlan + live state into a 64-dim F32 tensor."""
-    vals = [0.0] * D_THOUGHT
+def _fold_norm(values, width):
+    out = [0.0] * width
+    for i, v in enumerate(values):
+        fv = float(v)
+        if math.isfinite(fv):
+            out[i % width] += fv
+    norm = math.sqrt(sum(x * x for x in out))
+    if norm < 1e-8:
+        return [0.0] * width
+    return [x / norm for x in out]
+
+
+def _fold_clamped(values, width):
+    out = [0.0] * width
+    for i, v in enumerate(values):
+        fv = float(v)
+        if math.isfinite(fv):
+            out[i % width] += fv
+    return [_clamp(x, -1.0, 1.0) for x in out]
+
+
+def _hash_proj(key_str, width, seed):
+    out = [0.0] * width
+    digest_bytes = blake2b(f"{seed}:{key_str}".encode("utf-8"), digest_size=32).digest()
+    for i in range(width):
+        b = digest_bytes[i % len(digest_bytes)]
+        sign = 1.0 if ((b >> (i % 8)) & 1) else -1.0
+        # Add deterministic multi-byte mixing so width=32 gets distinct coordinates.
+        code = int.from_bytes(
+            blake2b(f"{seed}:{i}:{key_str}".encode("utf-8"), digest_size=4).digest(),
+            "little",
+        )
+        out[(code >> 1) % width] += sign if (code & 1) else -sign
+    norm = math.sqrt(sum(x * x for x in out))
+    if norm < 1e-8:
+        return [0.0] * width
+    return [x / norm for x in out]
+
+
+def _encode_state_prefix(core, sid, plan):
+    vals = [0.0] * 32
     _one_hot(vals, 0, ACTIONS, plan.action)
     _one_hot(vals, 5, ENERGY_BANDS, plan.energy_band)
     vals[8] = _clamp(core.energy, 0.0, 1.0)
@@ -64,17 +126,17 @@ def build_thought_vector(core, sid, plan):
     _one_hot(vals, 24, RHYTHMS, plan.rhythm)
     _one_hot(vals, 27, REASONS, plan.reason)
     vals[31] = _clamp(core.field.prev_delta or 0.0)
+    return vals
+
+
+def build_thought_vector(core, sid, plan):
+    """Encode SocialCore's detached SpeechPlan + live state into a 64-dim F32 tensor."""
+    vals = _encode_state_prefix(core, sid, plan) + [0.0] * 32
 
     theme = [0.0] * 32
     tok_vec = core.field.token_vector
     if tok_vec is not None and any(tok_vec.data):
-        for i, v in enumerate(tok_vec.data):
-            theme[i % 32] += float(v)
-        norm = math.sqrt(sum(x * x for x in theme))
-        if norm >= 1e-8:
-            theme = [x / norm for x in theme]
-        else:
-            theme = [0.0] * 32
+        theme = _fold_norm(tok_vec.data, 32)
     elif plan.salient_token:
         proj = core.backend.token_project_form(plan.salient_token, 32, core.field.seed)
         theme = [float(x) for x in proj.data]
@@ -92,4 +154,218 @@ def build_thought_packet(core, sid, plan) -> ThoughtPacket:
         salient_token=plan.salient_token,
         anchors=tuple(plan.anchors),
         reason=plan.reason,
+    )
+
+
+def _state_brain_token(core, sid, plan) -> tuple[float, ...]:
+    vals = _encode_state_prefix(core, sid, plan)
+    speaker = core.memory.speakers.get(sid)
+    harm = speaker.harm if speaker is not None else 0.0
+    benefit = speaker.benefit if speaker is not None else 0.5
+    surprise = speaker.surprise if speaker is not None else 0.0
+    fast_error = speaker.fast_error if speaker is not None else 0.0
+    archive_error = speaker.archive_error if speaker is not None else 0.0
+    last_risk = speaker.last_risk if speaker is not None else 0.0
+    turns = speaker.turns if speaker is not None else 0
+    cold = float(speaker.cold) if speaker is not None else 0.0
+    extra = [
+        _clamp(harm, 0.0, 1.0),
+        _clamp(benefit, 0.0, 1.0),
+        _clamp(surprise, 0.0, 1.0),
+        _clamp(fast_error, 0.0, 1.0),
+        _clamp(archive_error, 0.0, 1.0),
+        _clamp(last_risk, 0.0, 1.0),
+        math.tanh(float(turns) / 10.0),
+        cold,
+        _clamp(core.reconfig_cost, 0.0, 1.0),
+        _clamp(len(core.field.active) / max(1, core.field.active_limit), 0.0, 1.0),
+        _clamp(len(core.field.plastic) / max(1, core.field.capacity), 0.0, 1.0),
+        _clamp(len(core.synaptic.slots) / max(1, core.synaptic.capacity), 0.0, 1.0),
+        math.tanh(float(core.self_regulation.streak) / 5.0),
+        1.0 if plan.salient_token else 0.0,
+        min(1.0, len(plan.anchors) / 2.0),
+        1.0,
+    ]
+    return tuple(vals + extra)
+
+
+def _synaptic_brain_token(layer, slot_idx, role_flag) -> tuple[float, ...]:
+    d = layer.d_core
+    p = layer.d_plast
+    core_row = layer.core[slot_idx * d : (slot_idx + 1) * d]
+    plast_row = layer.plastic.data[slot_idx * p : (slot_idx + 1) * p]
+    gain = float(layer.gain.data[slot_idx])
+    heat = float(layer.heat.data[slot_idx])
+    obs = int(layer.obs.data[slot_idx])
+    plast_norm = math.hypot(*plast_row) if plast_row else 0.0
+    plast0 = float(plast_row[0]) if plast_row else 0.0
+    stats = [
+        _clamp(gain / 2.5, 0.0, 1.0),
+        math.tanh(max(0.0, heat) / 5.0),
+        math.tanh(max(0, obs) / 10.0),
+        _clamp(plast_norm, 0.0, 1.0),
+        _clamp(plast0, -1.0, 1.0),
+        float(role_flag),
+        1.0,
+        0.0,
+    ]
+    return tuple(_fold_norm(core_row, 32) + _fold_clamped(plast_row, 8) + stats)
+
+
+def _policy_memory_tokens(core, sid, max_k=2) -> list[tuple[float, ...]]:
+    out = []
+    speaker = core.memory.speakers.get(sid)
+    trace = speaker.pending_turn if speaker is not None else None
+    policy_items = []
+    if trace is not None:
+        seen = set()
+        for key in trace.keys:
+            if key in seen:
+                continue
+            seen.add(key)
+            param = core.field._get(key)
+            if param is not None:
+                score = float(param.heat) * (abs(float(param.weight)) + 0.1)
+                policy_items.append((score, repr(key), key, param))
+        policy_items.sort(key=lambda item: (-item[0], item[1]))
+    for _, key_repr, _, param in policy_items:
+        if len(out) >= max_k:
+            return out
+        stats = [
+            _clamp(param.weight, -1.0, 1.0),
+            math.tanh(max(0.0, float(param.heat)) / 5.0),
+            math.tanh(max(0, int(param.age)) / 24.0),
+            math.tanh(max(0, int(param.observations)) / 10.0),
+            1.0 if param.zone == "active" else 0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ]
+        out.append(tuple(stats + _hash_proj(key_repr, 32, core.field.seed)))
+
+    mem_items = []
+    for is_archive, table in ((1.0, core.memory.archive), (0.0, core.memory.fast)):
+        for k, cell in table.items():
+            if k[0] != sid:
+                continue
+            mem_items.append((float(cell.heat), is_archive, repr(k[1]), cell))
+    mem_items.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    for _, is_archive, key_repr, cell in mem_items:
+        if len(out) >= max_k:
+            return out
+        stats = [
+            0.0,
+            math.tanh(max(0.0, float(cell.heat)) / 5.0),
+            math.tanh(max(0, core.memory.clock - int(cell.last)) / 24.0),
+            math.tanh(max(0, int(cell.n)) / 10.0),
+            is_archive,
+            _clamp(cell.benefit, 0.0, 1.0),
+            _clamp(cell.harm, 0.0, 1.0),
+            _clamp(cell.surprise, 0.0, 1.0),
+            is_archive,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ]
+        out.append(tuple(stats + _hash_proj(key_repr, 32, core.field.seed)))
+    return out
+
+
+def _compute_think_steps(plan) -> int:
+    if plan.energy_band == "low":
+        return 1
+    hard = plan.contradiction == "sharp" or plan.surprise_band == "high"
+    if plan.energy_band == "mid":
+        return 3 if hard else 2
+    return 4 if hard else 3
+
+
+def build_brain_thought_packet(core, sid, plan) -> BrainThoughtPacket:
+    """Emit a fixed-shape sequence of typed live brain-activity tokens from SocialCore."""
+    zeros = (0.0,) * D_BRAIN_TOKEN
+    tokens = [_state_brain_token(core, sid, plan)]
+    types = [BRAIN_TYPE_STATE]
+    mask = [1]
+
+    layer = core.synaptic
+    speaker = core.memory.speakers.get(sid)
+    trace = speaker.pending_turn if speaker is not None else None
+    raw_inputs = (
+        trace.tokens
+        if (trace is not None and trace.tokens)
+        else tuple(t for t in (plan.salient_token, *plan.anchors) if t)
+    )
+    input_slots = []
+    seen_slots = set()
+    p = layer.d_plast
+    for tok in raw_inputs:
+        idx = layer.slots.get(tok)
+        if idx is None or idx in seen_slots:
+            continue
+        seen_slots.add(idx)
+        plast_row = layer.plastic.data[idx * p : (idx + 1) * p]
+        score = float(layer.gain.data[idx]) * (1.0 + math.hypot(*plast_row))
+        input_slots.append((score, tok, idx))
+    input_slots.sort(key=lambda item: (-item[0], item[1]))
+    chosen_inputs = input_slots[:4]
+    for _, _, idx in chosen_inputs:
+        tokens.append(_synaptic_brain_token(layer, idx, 1.0))
+        types.append(BRAIN_TYPE_SYN_INPUT)
+        mask.append(1)
+    while len(tokens) < 5:
+        tokens.append(zeros)
+        types.append(BRAIN_TYPE_SYN_INPUT)
+        mask.append(0)
+
+    input_idx_set = seen_slots
+    hot_slots = []
+    for tok, idx in layer.slots.items():
+        if idx in input_idx_set:
+            continue
+        score = float(layer.heat.data[idx]) * float(layer.gain.data[idx])
+        hot_slots.append((score, tok, idx))
+    hot_slots.sort(key=lambda item: (-item[0], item[1]))
+    for _, _, idx in hot_slots[:2]:
+        tokens.append(_synaptic_brain_token(layer, idx, 0.0))
+        types.append(BRAIN_TYPE_SYN_HOT)
+        mask.append(1)
+    while len(tokens) < 7:
+        tokens.append(zeros)
+        types.append(BRAIN_TYPE_SYN_HOT)
+        mask.append(0)
+
+    for ptok in _policy_memory_tokens(core, sid, max_k=2):
+        tokens.append(ptok)
+        types.append(BRAIN_TYPE_POLICY)
+        mask.append(1)
+    while len(tokens) < MAX_BRAIN_TOKENS:
+        tokens.append(zeros)
+        types.append(BRAIN_TYPE_POLICY)
+        mask.append(0)
+
+    vec = build_thought_packet(core, sid, plan).vector
+    return BrainThoughtPacket(
+        tokens=tuple(tokens),
+        token_types=tuple(types),
+        token_mask=tuple(mask),
+        n_think_steps=_compute_think_steps(plan),
+        action=plan.action,
+        energy_band=plan.energy_band,
+        max_tokens=ENERGY_MAX_TOKENS[plan.energy_band],
+        salient_token=plan.salient_token,
+        anchors=tuple(plan.anchors),
+        reason=plan.reason,
+        vector=vec,
     )
