@@ -32,6 +32,12 @@ def _require_torch():
     return torch, nn, F
 
 
+SYSTEM_PROMPT = (
+    "Ты — Мара. Отвечай по-русски естественно, ясно и без лишней воды, "
+    "точно следуя своим внутренним сигналам."
+)
+
+
 def format_prompt(user_text: str) -> str:
     text = (user_text or "").strip()
     if not text:
@@ -121,13 +127,13 @@ def _make_brain_stream_classes():
             n_types=N_BRAIN_TYPES,
             max_tokens=MAX_BRAIN_TOKENS,
             dropout=0.1,
-            out_scale=0.1,
+            out_scale=0.025,
         ):
             super().__init__()
             self.d_brain = d_brain
             self.hidden_size = hidden_size
             self.max_tokens = max_tokens
-            self.out_scale = out_scale
+            self.out_scale = nn.Parameter(torch.tensor(float(out_scale), dtype=torch.float32))
             self.mlp = nn.Sequential(
                 nn.Linear(d_brain, 256),
                 nn.GELU(),
@@ -147,12 +153,12 @@ def _make_brain_stream_classes():
             return h * token_mask.unsqueeze(-1).to(h.dtype)
 
     class LatentThinker(nn.Module):
-        def __init__(self, hidden_size, dropout=0.1, out_scale=0.1):
+        def __init__(self, hidden_size, dropout=0.1, out_scale=0.025):
             super().__init__()
             self.hidden_size = hidden_size
-            self.out_scale = out_scale
-            self.think_start = nn.Parameter(torch.randn(1, 1, hidden_size) * 0.02)
-            self.speak_start = nn.Parameter(torch.randn(1, 1, hidden_size) * 0.02)
+            self.out_scale = nn.Parameter(torch.tensor(float(out_scale), dtype=torch.float32))
+            self.think_start = nn.Parameter(torch.randn(1, 1, hidden_size) * float(out_scale))
+            self.speak_start = nn.Parameter(torch.randn(1, 1, hidden_size) * float(out_scale))
             mid = max(16, hidden_size // 2)
             self.proj = nn.Sequential(
                 nn.LayerNorm(hidden_size),
@@ -206,7 +212,7 @@ class ThoughtBridge:
 
     def __init__(
         self,
-        model_name="ai-forever/rugpt3small_based_on_gpt2",
+        model_name="Qwen/Qwen2.5-1.5B-Instruct",
         *,
         mode="legacy",
         n_prefix=8,
@@ -216,12 +222,16 @@ class ThoughtBridge:
         d_thought=D_THOUGHT,
         d_brain=D_BRAIN_TOKEN,
         max_brain_tokens=MAX_BRAIN_TOKENS,
+        dtype="auto",
+        emb_std=None,
         device=None,
         model=None,
         tokenizer=None,
     ):
         if mode not in ("legacy", "stream"):
             raise ValueError(f"unsupported ThoughtBridge mode: {mode}")
+        if dtype not in ("auto", "fp16", "bf16", "fp32"):
+            raise ValueError(f"unsupported dtype: {dtype}")
         torch, _, _ = _require_torch()
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -240,7 +250,34 @@ class ThoughtBridge:
         self.tokenizer = tokenizer or AutoTokenizer.from_pretrained(model_name)
         if self.tokenizer.pad_token_id is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.model = model or AutoModelForCausalLM.from_pretrained(model_name)
+        if model is not None:
+            self.model = model
+        else:
+            if dtype == "fp32":
+                load_dtype = torch.float32
+            elif dtype == "fp16":
+                load_dtype = torch.float16
+            elif dtype == "bf16":
+                load_dtype = torch.bfloat16
+            else:
+                load_dtype = (
+                    torch.float16
+                    if (self.device.type == "cuda" and self.mode == "stream")
+                    else torch.float32
+                )
+            self.model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=load_dtype)
+        self.model_dtype = next(self.model.parameters()).dtype
+        # Measure real input-embedding std BEFORE moving/modifying, so brain tokens match LM scale.
+        if emb_std is not None and math.isfinite(float(emb_std)):
+            self.emb_std = max(1e-3, min(0.2, float(emb_std)))
+        else:
+            with torch.no_grad():
+                w = self.model.get_input_embeddings().weight.detach().float()
+                measured = float(w.std().item())
+            self.emb_std = (
+                max(1e-3, min(0.2, measured)) if math.isfinite(measured) and measured > 0 else 0.025
+            )
+        # Keep LoRA A/B in fp32 even when frozen base model is fp16 on CUDA.
         self.lora_modules = inject_lora(
             self.model, r=lora_r, alpha=lora_alpha, dropout=lora_dropout
         )
@@ -261,11 +298,60 @@ class ThoughtBridge:
                 hidden_size=hidden_size,
                 n_types=N_BRAIN_TYPES,
                 max_tokens=max_brain_tokens,
+                out_scale=self.emb_std,
             )
-            self.thinker = LatentThinker(hidden_size)
+            self.thinker = LatentThinker(hidden_size, out_scale=self.emb_std)
             self.brain_encoder.to(self.device)
             self.thinker.to(self.device)
+        # .to(device) without dtype preserves fp16 base + fp32 LoRA parameters.
         self.model.to(self.device)
+
+    def _uses_chat_template(self) -> bool:
+        return bool(getattr(self.tokenizer, "chat_template", None)) and hasattr(
+            self.tokenizer, "apply_chat_template"
+        )
+
+    def _format_input_text(self, user_text: str, history=()) -> str:
+        if self._uses_chat_template():
+            messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+            for pair in tuple(history)[-2:]:
+                if not pair:
+                    continue
+                u = str(pair[0]).strip() if len(pair) > 0 else ""
+                m = str(pair[1]).strip() if len(pair) > 1 else ""
+                if u:
+                    messages.append({"role": "user", "content": u})
+                if m:
+                    messages.append({"role": "assistant", "content": m})
+            messages.append({"role": "user", "content": (user_text or "").strip() or "[тишина]"})
+            return self.tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+        return format_dialogue_prompt(user_text, history)
+
+    def _encode_reply(self, reply: str) -> list[int]:
+        text = reply.strip() if self._uses_chat_template() else (" " + reply.strip())
+        r_ids = self.tokenizer.encode(text, add_special_tokens=False)
+        eos_id = self.tokenizer.eos_token_id
+        if eos_id is not None:
+            r_ids = r_ids + [eos_id]
+        return r_ids
+
+    def parameter_groups(self, lr_brain=5e-4, lr_lora=3e-5, weight_decay=0.05):
+        brain_params = []
+        if self.projector is not None:
+            brain_params.extend(self.projector.parameters())
+        if self.brain_encoder is not None:
+            brain_params.extend(self.brain_encoder.parameters())
+        if self.thinker is not None:
+            brain_params.extend(self.thinker.parameters())
+        lora_params = [p for p in self.model.parameters() if p.requires_grad]
+        groups = []
+        if brain_params:
+            groups.append({"params": brain_params, "lr": lr_brain, "weight_decay": weight_decay})
+        if lora_params:
+            groups.append({"params": lora_params, "lr": lr_lora, "weight_decay": weight_decay})
+        return groups
 
     def trainable_parameters(self):
         params = []
@@ -406,15 +492,10 @@ class ThoughtBridge:
             histories = [() for _ in range(bsz)]
 
         p_seqs = [
-            self.tokenizer.encode(format_dialogue_prompt(u, h), add_special_tokens=False)
+            self.tokenizer.encode(self._format_input_text(u, h), add_special_tokens=False)
             for u, h in zip(user_texts, histories, strict=True)
         ]
-        r_seqs = []
-        for reply in target_replies:
-            r_ids = self.tokenizer.encode(" " + reply.strip(), add_special_tokens=False)
-            if eos_id is not None:
-                r_ids = r_ids + [eos_id]
-            r_seqs.append(r_ids)
+        r_seqs = [self._encode_reply(reply) for reply in target_replies]
 
         max_p = max(1, max(len(s) for s in p_seqs))
         max_r = max(1, max(len(s) for s in r_seqs))
@@ -520,7 +601,7 @@ class ThoughtBridge:
                 b_typ = torch.tensor([packet.token_types], dtype=torch.long, device=self.device)
                 b_msk = torch.tensor([packet.token_mask], dtype=torch.long, device=self.device)
                 p_ids = self.tokenizer.encode(
-                    format_dialogue_prompt(user_text, history), add_special_tokens=False
+                    self._format_input_text(user_text, history), add_special_tokens=False
                 )
                 input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
                 prompt_embeds = emb_layer(input_ids)
@@ -555,7 +636,7 @@ class ThoughtBridge:
                 past = out.past_key_values
                 logits = out.logits[:, -1, :].float()
                 next_id = self._sample_next(logits, temperature, top_p)
-                if next_id == eos_id or next_id in newline_ids:
+                if next_id == eos_id or (next_id in newline_ids and len(generated) > 0):
                     break
                 generated.append(next_id)
                 next_t = torch.tensor([[next_id]], dtype=torch.long, device=self.device)
@@ -606,6 +687,7 @@ class ThoughtBridge:
                 "d_thought": self.d_thought,
                 "d_brain": self.d_brain,
                 "max_brain_tokens": self.max_brain_tokens,
+                "emb_std": self.emb_std,
                 "lora_r": self.lora_r,
                 "lora_alpha": self.lora_alpha,
                 "lora_dropout": self.lora_dropout,
@@ -617,7 +699,7 @@ class ThoughtBridge:
         return out_dir
 
     @classmethod
-    def load(cls, path, *, device=None, model=None, tokenizer=None):
+    def load(cls, path, *, device=None, dtype="auto", model=None, tokenizer=None):
         from safetensors.torch import load_file
 
         path = Path(path)
@@ -640,6 +722,8 @@ class ThoughtBridge:
             d_thought=meta.get("d_thought", D_THOUGHT),
             d_brain=meta.get("d_brain", D_BRAIN_TOKEN),
             max_brain_tokens=meta.get("max_brain_tokens", MAX_BRAIN_TOKENS),
+            dtype=dtype,
+            emb_std=meta.get("emb_std"),
             device=device,
             model=model,
             tokenizer=tokenizer,

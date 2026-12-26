@@ -23,7 +23,7 @@ from mara import (
 )
 from mara.adapter import StructuralInputAdapter
 from mara.tensor_backend import LIB
-from mara.thought_dataset import UNSEEN_EVAL_SCENARIOS, generate_dataset
+from mara.thought_dataset import SCENARIOS, UNSEEN_EVAL_SCENARIOS, generate_dataset
 
 ROOT = Path(__file__).resolve().parent
 NATIVE = LIB.is_file()
@@ -124,14 +124,20 @@ class BrainSignalStreamTests(unittest.TestCase):
     def test_expanded_dataset_has_brain_stream_and_unseen_eval(self):
         out = self.dir / "thought_dataset_v28.jsonl"
         info = generate_dataset(out, seed=42, backend="cpp" if NATIVE else "py")
-        self.assertGreaterEqual(info["count"], 160)
+        self.assertGreaterEqual(info["count"], 220)
         self.assertGreaterEqual(info["multi_turn_count"], 20)
         self.assertGreater(info["avg_active_brain_tokens"], 2.0)
         self.assertEqual(set(info["actions"]), {"engage", "refuse", "pushback", "brush_off", "initiate"})
         self.assertEqual(set(info["energy_bands"]), {"low", "mid", "high"})
         self.assertGreaterEqual(len(UNSEEN_EVAL_SCENARIOS), 8)
+        train_texts = {t.strip().casefold() for _, _, t, _ in SCENARIOS if t.strip()}
+        unseen_texts = {t.strip().casefold() for _, _, t, _ in UNSEEN_EVAL_SCENARIOS if t.strip()}
+        self.assertEqual(train_texts & unseen_texts, set())
         rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(len(rows), info["count"])
+        active_counts = [sum(row["brain_mask"]) for row in rows]
+        self.assertTrue(any(n >= 7 for n in active_counts))
+        self.assertTrue(any(n <= 6 for n in active_counts))
         for row in rows:
             self.assertEqual(len(row["z_thought"]), D_THOUGHT)
             self.assertEqual(len(row["brain_tokens"]), MAX_BRAIN_TOKENS)
@@ -140,6 +146,30 @@ class BrainSignalStreamTests(unittest.TestCase):
             self.assertTrue(1 <= row["n_think_steps"] <= 4)
             self.assertTrue(all(len(t) == D_BRAIN_TOKEN and all(math.isfinite(x) for x in t) for t in row["brain_tokens"]))
             self.assertTrue(row["reply"])
+
+    def test_chat_template_and_parameter_groups_no_torch_import(self):
+        from mara.thought_bridge import SYSTEM_PROMPT, ThoughtBridge
+
+        self.assertNotIn("torch", sys.modules)
+        self.assertIn("Мара", SYSTEM_PROMPT)
+        fake = object.__new__(ThoughtBridge)
+        fake.tokenizer = type(
+            "ChatTok",
+            (),
+            {
+                "chat_template": "dummy",
+                "eos_token_id": 2,
+                "apply_chat_template": lambda self, msgs, tokenize=False, add_generation_prompt=True: (
+                    "|".join(f"{m['role']}:{m['content']}" for m in msgs) + "|assistant:"
+                ),
+                "encode": lambda self, txt, add_special_tokens=False: [len(txt)],
+            },
+        )()
+        self.assertTrue(fake._uses_chat_template())
+        rendered = fake._format_input_text("Привет", [("Раз", "Два")])
+        self.assertIn("system:" + SYSTEM_PROMPT, rendered)
+        self.assertIn("user:Раз|assistant:Два|user:Привет|assistant:", rendered)
+        self.assertEqual(fake._encode_reply(" Ок"), [2, 2])
 
     def test_stream_gate_isolation_and_no_core_torch(self):
         from mara.thought_bridge import ThoughtBridge, format_dialogue_prompt
@@ -259,6 +289,13 @@ class BrainSignalStreamTests(unittest.TestCase):
         meta = json.loads((out_dir / "thought_bridge.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["version"], 28)
         self.assertEqual(meta["mode"], "stream")
+        self.assertIn("emb_std", meta)
+        self.assertTrue(isinstance(bridge.brain_encoder.out_scale, torch.nn.Parameter))
+        self.assertTrue(isinstance(bridge.thinker.out_scale, torch.nn.Parameter))
+        groups = bridge.parameter_groups(lr_brain=5e-4, lr_lora=3e-5, weight_decay=0.05)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]["lr"], 5e-4)
+        self.assertEqual(groups[1]["lr"], 3e-5)
         loaded = ThoughtBridge.load(out_dir, device="cpu", model=DummyModel(), tokenizer=DummyTok())
         self.assertEqual(loaded.mode, "stream")
         reply = loaded.generate(pkt, "Привет", history=[("Ок", "Ок")], temperature=0.0)
