@@ -99,12 +99,14 @@ def show_people(core):
 
 
 def show_language(language):
-    print(f'BrocaFrames {len(language)}/{language.capacity}')
+    print(f'BrocaFrames {len(language)}/{language.capacity} '
+          f'(active={language.active_count()}/{language.active_limit} plastic={language.plastic_count()} '
+          f'ctx={language.ctx_filled()}/{language.ctx_cap} d_slot={language.d_slot})')
     print('Опоры:', ', '.join(f'{w} ({n})' for w,n in language.supports().most_common(12)) or '—')
-    print('action | frame | score | heat | uses | slot_obs | tightness')
+    print('action | zone | frame | score | heat | uses | slot_obs | tightness')
     for action in ACTIONS:
         ranked = sorted(language.entries.values(),
-                        key=lambda f: (f.action_scores[action], f.heat, f.corpus_freq), reverse=True)
+                        key=lambda f: (f.zone == 'active', f.action_scores[action], f.heat, f.corpus_freq), reverse=True)
         for f in ranked[:3]:
             n_slots = f.pattern.count('[X]')
             if n_slots:
@@ -113,7 +115,7 @@ def show_language(language):
                 tight_s = ','.join(f'{tight_pair[s]:.3f}' for s in range(n_slots))
             else:
                 obs_s, tight_s = '-', '-'
-            print(f"{action} | {' '.join(f.pattern)}{f.punct} | {f.action_scores[action]:+.3f} "
+            print(f"{action} | {f.zone} | {' '.join(f.pattern)}{f.punct} | {f.action_scores[action]:+.3f} "
                   f"| {f.heat:.2f} | {f.uses} | {obs_s} | {tight_s}")
 
 
@@ -311,21 +313,25 @@ if __name__=='__main__':
     parser.add_argument('--backend', choices=('auto','py','cpp'), default='auto')
     parser.add_argument('--export-tensors', type=Path)
     parser.add_argument('--import-tensors', type=Path)
-    parser.add_argument('--scale', help='plastic=4096,self_reg=256,synaptic_v=2048,d_core=64,d_plast=16,tactics=128,broca=1024')
+    parser.add_argument('--export-broca', type=Path, help='Экспортировать отдельный речевой адаптер Broca (LoRA)')
+    parser.add_argument('--attach-broca', type=Path, help='Пристыковать отдельный речевой адаптер Broca (LoRA)')
+    parser.add_argument('--scale', help='plastic=4096,self_reg=256,synaptic_v=2048,d_core=64,d_plast=16,tactics=128,broca=1024,broca_ctx=4096')
     args = parser.parse_args()
     if not 0 <= args.idle_sec < float('inf'):
         parser.error('--idle-sec требует конечное неотрицательное число')
-    if not (args.read or args.chat or args.grow is not None or args.scale or args.export_tensors or args.import_tensors):
+    if not (args.read or args.chat or args.grow is not None or args.scale or args.export_tensors or args.import_tensors or args.export_broca or args.attach_broca):
         parser.print_help()
         parser.exit()
     if (args.read or args.grow is not None) and not args.state:
         parser.error('--read и --grow требуют --state')
-    if (args.import_tensors or args.scale) and not (args.state or args.export_tensors or args.chat):
-        parser.error('Укажите --state или --export-tensors')
+    if (args.import_tensors or args.scale or args.attach_broca) and not (args.state or args.export_tensors or args.export_broca or args.chat):
+        parser.error('Укажите --state, --export-tensors или --export-broca')
     if args.grow is not None and args.grow < 0:
         parser.error('Ожидается N >= 0')
     if args.export_tensors and args.state and args.export_tensors.resolve()==args.state.resolve():
         parser.error('Укажите отдельный файл для экспорта')
+    if args.export_broca and args.state and args.export_broca.resolve()==args.state.resolve():
+        parser.error('Укажите отдельный файл для экспорта Broca')
     if args.read and args.export_tensors and any(f.resolve()==args.export_tensors.resolve() for f in args.read):
         parser.error('Файл книги нельзя перезаписать весами')
     try:
@@ -335,6 +341,8 @@ if __name__=='__main__':
             core = SocialCore.load(args.state,backend=args.backend)
         else:
             core = SocialCore(seed=args.seed,backend=args.backend)
+        if args.attach_broca:
+            core.attach_broca(args.attach_broca)
         if args.scale:
             settings = {}
             for piece in args.scale.split(','):
@@ -351,11 +359,13 @@ if __name__=='__main__':
             grow_session(args.state,args.grow,args.seed,core)
         elif args.chat:
             chat(args.state,idle_sec=args.idle_sec,core=core)
-        elif args.state and (args.import_tensors or args.scale and not args.export_tensors):
+        elif args.state and (args.import_tensors or args.attach_broca or args.scale and not (args.export_tensors or args.export_broca)):
             core.save(args.state)
         if args.export_tensors:
             core.export_tensors(args.export_tensors)
-        if args.scale or args.import_tensors or args.export_tensors:
+        if args.export_broca:
+            core.export_broca(args.export_broca)
+        if args.scale or args.import_tensors or args.export_tensors or args.export_broca or args.attach_broca:
             print(f'[стенд] backend={core.backend.name} {core.scale}')
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

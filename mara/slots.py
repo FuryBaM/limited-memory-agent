@@ -18,6 +18,7 @@ class BrainScale:
     self_reg_cap: int = 100
     tactics_cap: int = 64
     broca_cap: int = 512
+    broca_ctx_cap: int = 1024
 
     synaptic_v: int = 500
     d_core: int = 32
@@ -228,7 +229,12 @@ def scale_brain(core, new_scale):
     ):
         rows.store.grow(cap)
         owner.capacity = cap
-    core.broca_frames.resize(new_scale.broca_cap, new_scale.d_core, backend=core.backend)
+    core.broca_frames.resize(
+        new_scale.broca_cap,
+        max(core.broca_frames.d_slot, new_scale.d_core),
+        new_ctx_cap=max(core.broca_frames.ctx_cap, new_scale.broca_ctx_cap),
+        backend=core.backend,
+    )
     core.field.active_limit = new_scale.active_cap
     core.synaptic = core.lexicon.synaptic = layer
     layer.on_evict = core.lexicon.evict

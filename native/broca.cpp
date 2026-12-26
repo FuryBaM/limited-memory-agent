@@ -321,3 +321,88 @@ int mara_broca_slot_score(const MaraTensor *protos, const MaraTensor *obs,
   }
   return 0;
 }
+
+int mara_broca_ctx_hash(const char *utf8, int64_t byte_len, uint64_t seed,
+                        int64_t ctx_cap, int64_t *out_bucket) {
+  if (byte_len < 0 || (byte_len && !utf8) || ctx_cap < 1 || !out_bucket)
+    return MARA_INVALID;
+  const uint64_t h = fnv1a64("ctx:", 4, utf8 ? utf8 : "",
+                             static_cast<size_t>(byte_len), seed);
+  *out_bucket = static_cast<int64_t>(h % static_cast<uint64_t>(ctx_cap));
+  return 0;
+}
+
+int mara_broca_ctx_update(MaraTensor *ctx_vecs, MaraTensor *ctx_obs,
+                          int64_t bucket, const char *left_utf8,
+                          int64_t left_len, const char *right_utf8,
+                          int64_t right_len, uint64_t seed) {
+  if (!ctx_vecs || !ctx_obs || size_of(ctx_vecs) < 0 || size_of(ctx_obs) < 0 ||
+      ctx_vecs->ndim != 2 || ctx_vecs->dtype != MARA_F32 ||
+      ctx_obs->ndim != 1 || ctx_obs->dtype != MARA_I32)
+    return MARA_INVALID;
+  const int64_t ccap = ctx_vecs->shape[0];
+  const int64_t d = ctx_vecs->shape[1];
+  if (ccap < 1 || d < 1 || ctx_obs->shape[0] != ccap || bucket < 0 ||
+      bucket >= ccap)
+    return MARA_INVALID;
+  if (left_len < 0 || right_len < 0 || (left_len && !left_utf8) ||
+      (right_len && !right_utf8))
+    return MARA_INVALID;
+  if (left_len == 0 && right_len == 0)
+    return 0;
+
+  std::vector<double> u(static_cast<size_t>(d), 0.0);
+  auto add_neighbor = [&](const char *const tags[4], const char *ptr,
+                          int64_t len, double wt) {
+    if (len <= 0)
+      return;
+    for (int k = 0; k < 4; ++k) {
+      const uint64_t h =
+          fnv1a64(tags[k], 3, ptr, static_cast<size_t>(len), seed);
+      u[static_cast<size_t>((h >> 1) % static_cast<uint64_t>(d))] +=
+          (h & 1) ? wt : -wt;
+    }
+  };
+  static const char *const LTAGS[4] = {"L0:", "L1:", "L2:", "L3:"};
+  static const char *const RTAGS[4] = {"R0:", "R1:", "R2:", "R3:"};
+  add_neighbor(LTAGS, left_utf8, left_len, 1.5);
+  add_neighbor(RTAGS, right_utf8, right_len, 1.0);
+
+  double sum = 0.0;
+  for (int64_t j = 0; j < d; ++j)
+    sum += u[static_cast<size_t>(j)] * u[static_cast<size_t>(j)];
+  const double norm = std::sqrt(sum);
+  if (norm < 1e-8)
+    return 0;
+  for (int64_t j = 0; j < d; ++j)
+    u[static_cast<size_t>(j)] /= norm;
+
+  int32_t *obs_p = iptr(ctx_obs);
+  float *row = fptr(ctx_vecs) + bucket * d;
+  const int32_t n = obs_p[bucket];
+  if (n <= 0) {
+    for (int64_t j = 0; j < d; ++j)
+      row[j] = float(u[static_cast<size_t>(j)]);
+    obs_p[bucket] = 1;
+    return 0;
+  }
+  const double w = std::max(0.02, 1.0 / (double(n) + 1.0));
+  std::vector<double> tmp(static_cast<size_t>(d));
+  double psum = 0.0;
+  for (int64_t j = 0; j < d; ++j) {
+    const double val =
+        (1.0 - w) * double(row[j]) + w * u[static_cast<size_t>(j)];
+    tmp[static_cast<size_t>(j)] = val;
+    psum += val * val;
+  }
+  const double pnorm = std::sqrt(psum);
+  if (pnorm < 1e-8) {
+    std::fill_n(row, d, 0.f);
+  } else {
+    for (int64_t j = 0; j < d; ++j)
+      row[j] = float(tmp[static_cast<size_t>(j)] / pnorm);
+  }
+  if (obs_p[bucket] < INT32_MAX)
+    ++obs_p[bucket];
+  return 0;
+}

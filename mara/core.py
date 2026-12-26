@@ -38,7 +38,9 @@ class SocialCore:
         self.speaker_tactics = SpeakerTactics()
         self.idle = idle.IdleState()
         self.backend = Backend(backend)
-        self.broca_frames = BrocaFrames(backend=self.backend, d_slot=scale.d_core, seed=seed)
+        self.broca_frames = BrocaFrames(
+            backend=self.backend, d_slot=scale.d_core, seed=seed, ctx_cap=scale.broca_ctx_cap
+        )
         self.broca_frames.frozen = frozen
         self.synaptic = SynapticTokenLayer(backend=self.backend,seed=seed)
         self.scale = BrainScale()
@@ -137,6 +139,27 @@ class SocialCore:
     def export_tensors(self,path):
         from .weights import export
         export(self,path)
+
+    def export_broca(self, path):
+        from .weights import export_broca
+        export_broca(self.broca_frames, path)
+
+    def attach_broca(self, source):
+        from pathlib import Path
+        from .weights import load_broca
+        if isinstance(source, (str, Path)):
+            adapter = load_broca(source, backend=self.backend.name)
+        else:
+            adapter = source
+            adapter.backend = self.backend
+            adapter._frames.store.backend = self.backend
+        self.broca_frames = adapter
+        self.scale = replace(
+            self.scale,
+            broca_cap=max(self.scale.broca_cap, adapter.capacity),
+            broca_ctx_cap=max(self.scale.broca_ctx_cap, adapter.ctx_cap),
+        )
+        return self
 
     @classmethod
     def import_tensors(cls,path,*,backend='auto'):

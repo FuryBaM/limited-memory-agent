@@ -90,6 +90,14 @@ MARA int mara_broca_slot_score(const MaraTensor *protos, const MaraTensor *obs,
                                const MaraTensor *tok_vecs, int64_t n_toks,
                                int64_t d_slot, MaraTensor *out_fit,
                                MaraTensor *out_pass);
+/* V26 Broca distributive word context (hash-bucket Random Indexing). */
+MARA int mara_broca_ctx_hash(const char *utf8, int64_t byte_len,
+                             uint64_t seed, int64_t ctx_cap,
+                             int64_t *out_bucket);
+MARA int mara_broca_ctx_update(MaraTensor *ctx_vecs, MaraTensor *ctx_obs,
+                               int64_t bucket, const char *left_utf8,
+                               int64_t left_len, const char *right_utf8,
+                               int64_t right_len, uint64_t seed);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,

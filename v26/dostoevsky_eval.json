@@ -1,0 +1,49 @@
+{
+  "out": "v26\\dostoevsky_broca.safetensors",
+  "backend": "cpp",
+  "capacity": 4096,
+  "d_slot": 64,
+  "ctx_cap": 16384,
+  "ctx_filled": 9593,
+  "frames": 2320,
+  "active": 90,
+  "plastic": 2230,
+  "sim_turns": 0,
+  "total_seconds": 1.347,
+  "books": [
+    {
+      "book": "v25\\crime_and_punishment.txt",
+      "processed": 12953,
+      "accepted": 3525,
+      "pruned": 0,
+      "retained": 2320,
+      "active": 90,
+      "plastic": 2230,
+      "ctx_filled": 9593,
+      "seconds": 1.212
+    }
+  ],
+  "tiers": {
+    "tier1": {
+      "total": 10,
+      "covered": 1,
+      "rank_acc": 1.0,
+      "gate_acc": 1.0,
+      "delta_fit": 0.45862944275140766
+    },
+    "tier2": {
+      "total": 10,
+      "covered": 1,
+      "rank_acc": 0.0,
+      "gate_acc": 0.0,
+      "delta_fit": -0.19986912570893767
+    },
+    "tier3": {
+      "total": 10,
+      "covered": 0,
+      "rank_acc": 0.0,
+      "gate_acc": 0.0,
+      "delta_fit": 0.0
+    }
+  }
+}

@@ -265,7 +265,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
     core.broca_frames.seed = core.field.seed
     if 'broca_frames' in data:
         bf_data = data['broca_frames']
-        core.broca_frames.restore(bf_data, tensors=tensors if (type(bf_data) is dict and bf_data.get('version') == 25) else None)
+        use_t = tensors if (type(bf_data) is dict and bf_data.get('version') in (25, 26)) else None
+        core.broca_frames.restore(bf_data, tensors=use_t)
         fid = core.idle.frame_id
         if fid is not None:
             require(core.idle.waiting is not None and type(fid) is str and

@@ -147,19 +147,9 @@ def evaluate_probes(broca_frames):
             continue
         f, obs0 = found
         row_idx = f._binding[1]
-        gv = b.token_project_form(good, d, seed).data[:]
-        bv = b.token_project_form(bad, d, seed).data[:]
-        tok_vecs = b.tensor((2, d), list(gv) + list(bv), dtype="F32")
-        out_fit, out_pass = b.broca_slot_score(
-            broca_frames.slot_proto,
-            broca_frames.slot_obs,
-            broca_frames.slot_tightness,
-            [row_idx],
-            tok_vecs,
-            slots=1,
-        )
-        fit_g, fit_b = float(out_fit.data[0]), float(out_fit.data[1])
-        pass_g, pass_b = bool(out_pass.data[0]), bool(out_pass.data[1])
+        fit_pair, pass_pair = broca_frames.score_slot_tokens([row_idx], [good, bad], slots=1)
+        fit_g, fit_b = float(fit_pair[0]), float(fit_pair[1])
+        pass_g, pass_b = bool(pass_pair[0]), bool(pass_pair[1])
         rank_ok = fit_g > fit_b
         gate_ok = rank_ok and pass_g and (not pass_b)
         delta = fit_g - fit_b

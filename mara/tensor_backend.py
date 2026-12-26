@@ -74,6 +74,8 @@ def library():
         token_project_form=[S, L, C.c_uint64, t],
         broca_slot_update=[t, t, t, L, L, t, L, F],
         broca_slot_score=[t, t, t, ids, L, t, L, L, t, t],
+        broca_ctx_hash=[S, L, C.c_uint64, L, p],
+        broca_ctx_update=[t, t, L, S, L, S, L, C.c_uint64],
         tensor_create=[t, I, I, p],
         tensor_free=[t],
         clamp=[t, F, F, t],
@@ -601,6 +603,78 @@ class Backend:
                     fd[out_base + ti] = dot
                     qd[out_base + ti] = 1 if dot >= fl else 0
         return out_fit, out_pass
+
+    def broca_ctx_hash(self, token, ctx_cap, seed=0):
+        if type(token) is not str or type(ctx_cap) is not int or ctx_cap < 1:
+            raise ValueError("invalid broca_ctx_hash arguments")
+        raw = token.casefold().encode("utf-8")
+        seed_u64 = seed & _MASK64
+        if self.lib:
+            out = L()
+            check(self.lib.mara_broca_ctx_hash(raw, len(raw), seed_u64, ctx_cap, out))
+            return out.value
+        return _fnv1a64((b"ctx:", raw), seed_u64) % ctx_cap
+
+    def broca_ctx_update(self, ctx_vecs, ctx_obs, bucket, left, right, seed=0):
+        if (
+            len(ctx_vecs.shape) != 2
+            or ctx_vecs.dtype != "F32"
+            or len(ctx_obs.shape) != 1
+            or ctx_obs.dtype != "I32"
+            or ctx_obs.shape[0] != ctx_vecs.shape[0]
+        ):
+            raise ValueError("invalid broca ctx buffers")
+        ccap, d = ctx_vecs.shape
+        if type(bucket) is not int or not 0 <= bucket < ccap:
+            raise ValueError("invalid ctx bucket")
+        l_raw = left.casefold().encode("utf-8") if left else b""
+        r_raw = right.casefold().encode("utf-8") if right else b""
+        if not l_raw and not r_raw:
+            return
+        seed_u64 = seed & _MASK64
+        if self.lib:
+            check(
+                self.lib.mara_broca_ctx_update(
+                    ctx_vecs.raw,
+                    ctx_obs.raw,
+                    bucket,
+                    l_raw,
+                    len(l_raw),
+                    r_raw,
+                    len(r_raw),
+                    seed_u64,
+                )
+            )
+            return
+        u = [0.0] * d
+        for tags, raw, wt in (
+            ((b"L0:", b"L1:", b"L2:", b"L3:"), l_raw, 1.5),
+            ((b"R0:", b"R1:", b"R2:", b"R3:"), r_raw, 1.0),
+        ):
+            if not raw:
+                continue
+            for tag in tags:
+                h = _fnv1a64((tag, raw), seed_u64)
+                u[(h >> 1) % d] += wt if (h & 1) else -wt
+        norm = math.sqrt(sum(x * x for x in u))
+        if norm < 1e-8:
+            return
+        u = [x / norm for x in u]
+        base = bucket * d
+        n = ctx_obs.data[bucket]
+        if n <= 0:
+            ctx_vecs.data[base : base + d] = u
+            ctx_obs.data[bucket] = 1
+            return
+        w = max(0.02, 1.0 / (n + 1.0))
+        tmp = [(1.0 - w) * float(ctx_vecs.data[base + j]) + w * u[j] for j in range(d)]
+        pnorm = math.sqrt(sum(x * x for x in tmp))
+        if pnorm < 1e-8:
+            ctx_vecs.data[base : base + d] = [0.0] * d
+        else:
+            ctx_vecs.data[base : base + d] = [x / pnorm for x in tmp]
+        if n < 2**31 - 1:
+            ctx_obs.data[bucket] = n + 1
 
     def save(self, path, tensors, metadata=None):
         metadata = metadata or {}
