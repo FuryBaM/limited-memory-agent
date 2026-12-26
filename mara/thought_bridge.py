@@ -234,6 +234,59 @@ def _make_perception_class():
     return PerceptionHead
 
 
+def _find_transformer_blocks(model):
+    if hasattr(model, "model") and hasattr(model.model, "layers"):
+        return list(model.model.layers)
+    if hasattr(model, "transformer") and hasattr(model.transformer, "h"):
+        return list(model.transformer.h)
+    return []
+
+
+def _make_steering_class():
+    torch, nn, _ = _require_torch()
+
+    class BrainActivationSteering(nn.Module):
+        """Injects continuous brain state + associative memory into top frozen LM blocks."""
+
+        def __init__(self, d_brain=D_BRAIN_TOKEN, hidden_size=1536, n_layers=8, dropout=0.1, out_scale=0.025):
+            super().__init__()
+            self.d_brain = d_brain
+            self.hidden_size = hidden_size
+            self.n_layers = n_layers
+            self.net = nn.Sequential(
+                nn.LayerNorm(2 * d_brain),
+                nn.Linear(2 * d_brain, 128),
+                nn.GELU(),
+                nn.LayerNorm(128),
+                nn.Dropout(dropout),
+            )
+            self.proj = nn.Linear(128, n_layers * hidden_size)
+            # Zero-init so initial steering delta is exact 0.0 (no shock to frozen LM).
+            nn.init.zeros_(self.proj.weight)
+            nn.init.zeros_(self.proj.bias)
+            self.layer_gates = nn.Parameter(
+                torch.full((n_layers,), float(out_scale), dtype=torch.float32)
+            )
+
+        def forward(self, brain_tokens, brain_mask):
+            bsz, n_tok, _ = brain_tokens.shape
+            state_vec = brain_tokens[:, 0, :]
+            if n_tok > MAX_BRAIN_TOKENS:
+                a_tok = brain_tokens[:, MAX_BRAIN_TOKENS:, :]
+                a_msk = brain_mask[:, MAX_BRAIN_TOKENS:].unsqueeze(-1).to(a_tok.dtype)
+                denom = a_msk.sum(dim=1).clamp(min=1.0)
+                assoc_vec = (a_tok * a_msk).sum(dim=1) / denom
+            else:
+                assoc_vec = torch.zeros(
+                    (bsz, self.d_brain), dtype=state_vec.dtype, device=state_vec.device
+                )
+            h = self.net(torch.cat([state_vec, assoc_vec], dim=-1))
+            raw = self.proj(h).view(bsz, self.n_layers, self.hidden_size)
+            return raw * self.layer_gates.view(1, self.n_layers, 1)
+
+    return BrainActivationSteering
+
+
 def inject_lora(
     model,
     r=8,
@@ -283,6 +336,8 @@ class ThoughtBridge:
         max_brain_tokens=MAX_BRAIN_TOKENS,
         use_perception=False,
         use_assoc=False,
+        use_steering=False,
+        n_steer_layers=8,
         dtype="auto",
         emb_std=None,
         device=None,
@@ -375,6 +430,37 @@ class ThoughtBridge:
             self.perception_head = PerceptionHead(hidden_size).to(self.device)
         else:
             self.perception_head = None
+        self._active_steering = None
+        self._steer_hooks = []
+        self.steering = None
+        self.n_steer_layers = 0
+        self.use_steering = bool(use_steering)
+        if self.use_steering and self.mode in ("stream", "drive"):
+            blocks = _find_transformer_blocks(self.model)
+            if blocks:
+                target_blocks = blocks[-min(max(1, int(n_steer_layers)), len(blocks)) :]
+                self.n_steer_layers = len(target_blocks)
+                BrainActivationSteering = _make_steering_class()
+                self.steering = BrainActivationSteering(
+                    d_brain=d_brain,
+                    hidden_size=hidden_size,
+                    n_layers=self.n_steer_layers,
+                    out_scale=self.emb_std,
+                ).to(self.device)
+                for k, blk in enumerate(target_blocks):
+                    def _make_hook(layer_idx):
+                        def _hook(_mod, _inp, output):
+                            st = self._active_steering
+                            if st is None:
+                                return output
+                            if isinstance(output, tuple):
+                                h = output[0]
+                                delta = st[:, layer_idx, :].unsqueeze(1).to(h.dtype)
+                                return (h + delta,) + output[1:]
+                            delta = st[:, layer_idx, :].unsqueeze(1).to(output.dtype)
+                            return output + delta
+                        return _hook
+                    self._steer_hooks.append(blk.register_forward_hook(_make_hook(k)))
         # .to(device) without dtype preserves fp16 base + fp32 LoRA parameters.
         self.model.to(self.device)
 
@@ -417,6 +503,8 @@ class ThoughtBridge:
             brain_params.extend(self.brain_encoder.parameters())
         if self.thinker is not None:
             brain_params.extend(self.thinker.parameters())
+        if self.steering is not None:
+            brain_params.extend(self.steering.parameters())
         lora_params = [p for p in self.model.parameters() if p.requires_grad]
         groups = []
         if brain_params:
@@ -433,6 +521,8 @@ class ThoughtBridge:
             params.extend(self.brain_encoder.parameters())
         if self.thinker is not None:
             params.extend(self.thinker.parameters())
+        if self.steering is not None:
+            params.extend(self.steering.parameters())
         if self.perception_head is not None:
             params.extend(self.perception_head.parameters())
         params.extend(p for p in self.model.parameters() if p.requires_grad)
@@ -445,6 +535,8 @@ class ThoughtBridge:
             self.brain_encoder.train(mode)
         if self.thinker is not None:
             self.thinker.train(mode)
+        if self.steering is not None:
+            self.steering.train(mode)
         if self.perception_head is not None:
             self.perception_head.train(mode)
         self.model.train(mode)
@@ -459,6 +551,9 @@ class ThoughtBridge:
                 tensors[f"brain_encoder.{k}"] = v.detach().cpu().clone().contiguous()
             for k, v in self.thinker.state_dict().items():
                 tensors[f"thinker.{k}"] = v.detach().cpu().clone().contiguous()
+        if self.steering is not None:
+            for k, v in self.steering.state_dict().items():
+                tensors[f"steering.{k}"] = v.detach().cpu().clone().contiguous()
         if self.perception_head is not None:
             for k, v in self.perception_head.state_dict().items():
                 tensors[f"perception.{k}"] = v.detach().cpu().clone().contiguous()
@@ -489,6 +584,14 @@ class ThoughtBridge:
                 if k.startswith("thinker.")
             }
             self.thinker.load_state_dict(th_sd)
+        if self.steering is not None:
+            st_sd = {
+                k[len("steering.") :]: v
+                for k, v in tensors.items()
+                if k.startswith("steering.")
+            }
+            if st_sd:
+                self.steering.load_state_dict(st_sd)
         if self.perception_head is not None:
             p_sd = {
                 k[len("perception.") :]: v
@@ -505,15 +608,13 @@ class ThoughtBridge:
                     named[pname].data.copy_(v.to(named[pname].device, dtype=named[pname].dtype))
 
     def extract_user_hidden(self, user_texts, histories=None):
-        """Run one frozen LM forward pass (Wernicke) and return masked mean-pooled hidden [B, H]."""
+        """Run one frozen LM forward pass (Wernicke) on current utterances only (no history leak)."""
         torch, _, _ = _require_torch()
         self.model.eval()
         texts = list(user_texts)
-        if histories is None:
-            histories = [() for _ in texts]
         seqs = [
-            self.tokenizer.encode(self._format_input_text(u, h), add_special_tokens=False) or [self.tokenizer.pad_token_id]
-            for u, h in zip(texts, histories, strict=True)
+            self.tokenizer.encode(self._format_input_text(u, ()), add_special_tokens=False) or [self.tokenizer.pad_token_id]
+            for u in texts
         ]
         bsz = len(seqs)
         max_len = max(1, max(len(s) for s in seqs))
@@ -523,17 +624,22 @@ class ThoughtBridge:
         for i, s in enumerate(seqs):
             input_ids[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
             mask[i, : len(s)] = 1
-        with torch.no_grad():
-            embeds = self.model.get_input_embeddings()(input_ids)
-            out = self.model(
-                inputs_embeds=embeds,
-                attention_mask=mask,
-                output_hidden_states=True,
-                use_cache=False,
-            )
-            h = out.hidden_states[-1].float()
-            mf = mask.unsqueeze(-1).float()
-            pooled = (h * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0)
+        prev_steer = self._active_steering
+        self._active_steering = None
+        try:
+            with torch.no_grad():
+                embeds = self.model.get_input_embeddings()(input_ids)
+                out = self.model(
+                    inputs_embeds=embeds,
+                    attention_mask=mask,
+                    output_hidden_states=True,
+                    use_cache=False,
+                )
+                h = out.hidden_states[-1].float()
+                mf = mask.unsqueeze(-1).float()
+                pooled = (h * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0)
+        finally:
+            self._active_steering = prev_steer
         return pooled
 
     def forward_perception_loss(self, h_user, targets):
@@ -700,37 +806,42 @@ class ThoughtBridge:
         else:
             steps = max(1, min(4, int(max(n_think_steps))))
 
-        # Run silent recurrent continuous thought steps without KV cache for autograd safety.
-        for _ in range(steps):
-            out = self.model(
-                inputs_embeds=cur_embeds,
-                attention_mask=cur_mask,
-                output_hidden_states=True,
-                use_cache=False,
-            )
-            h_last = out.hidden_states[-1][:, -1, :].float()
-            thought_emb = self.thinker.next_embedding(h_last).to(emb_dtype).unsqueeze(1)
-            cur_embeds = torch.cat([cur_embeds, thought_emb], dim=1)
-            cur_mask = torch.cat(
-                [cur_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device)],
+        if getattr(self, "steering", None) is not None:
+            self._active_steering = self.steering(b_tok, b_msk)
+        try:
+            # Run silent recurrent continuous thought steps without KV cache for autograd safety.
+            for _ in range(steps):
+                out = self.model(
+                    inputs_embeds=cur_embeds,
+                    attention_mask=cur_mask,
+                    output_hidden_states=True,
+                    use_cache=False,
+                )
+                h_last = out.hidden_states[-1][:, -1, :].float()
+                thought_emb = self.thinker.next_embedding(h_last).to(emb_dtype).unsqueeze(1)
+                cur_embeds = torch.cat([cur_embeds, thought_emb], dim=1)
+                cur_mask = torch.cat(
+                    [cur_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device)],
+                    dim=1,
+                )
+
+            reply_embeds = emb_layer(r_ids_t)
+            full_embeds = torch.cat([cur_embeds, speak_start, reply_embeds], dim=1)
+            full_mask = torch.cat(
+                [cur_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device), r_mask],
                 dim=1,
             )
+            prefix_len = cur_embeds.shape[1] + 1
+            prefix_labels = torch.full((bsz, prefix_len), -100, dtype=torch.long, device=self.device)
+            full_labels = torch.cat([prefix_labels, r_labels], dim=1)
 
-        reply_embeds = emb_layer(r_ids_t)
-        full_embeds = torch.cat([cur_embeds, speak_start, reply_embeds], dim=1)
-        full_mask = torch.cat(
-            [cur_mask, torch.ones((bsz, 1), dtype=torch.long, device=self.device), r_mask],
-            dim=1,
-        )
-        prefix_len = cur_embeds.shape[1] + 1
-        prefix_labels = torch.full((bsz, prefix_len), -100, dtype=torch.long, device=self.device)
-        full_labels = torch.cat([prefix_labels, r_labels], dim=1)
-
-        out = self.model(
-            inputs_embeds=full_embeds,
-            attention_mask=full_mask,
-            use_cache=False,
-        )
+            out = self.model(
+                inputs_embeds=full_embeds,
+                attention_mask=full_mask,
+                use_cache=False,
+            )
+        finally:
+            self._active_steering = None
         shift_logits = out.logits[:, :-1, :].float()
         shift_labels = full_labels[:, 1:]
         valid = shift_labels != -100
@@ -834,64 +945,69 @@ class ThoughtBridge:
         self.train_mode(False)
         with torch.no_grad():
             emb_layer = self.model.get_input_embeddings()
-            if self.mode == "legacy" or isinstance(packet, ThoughtPacket):
-                z = torch.tensor([packet.vector], dtype=torch.float32, device=self.device)
-                p_ids = self.tokenizer.encode(format_prompt(user_text), add_special_tokens=False)
-                input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
-                tok_embeds = emb_layer(input_ids)
-                prefix = self.projector(z).to(tok_embeds.dtype)
-                cur_embeds = torch.cat([prefix, tok_embeds], dim=1)
-            else:
-                if getattr(self, "use_assoc", False) and hasattr(packet, "all_tokens"):
-                    toks, typs, msk = packet.all_tokens()
+            try:
+                if self.mode == "legacy" or isinstance(packet, ThoughtPacket):
+                    z = torch.tensor([packet.vector], dtype=torch.float32, device=self.device)
+                    p_ids = self.tokenizer.encode(format_prompt(user_text), add_special_tokens=False)
+                    input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
+                    tok_embeds = emb_layer(input_ids)
+                    prefix = self.projector(z).to(tok_embeds.dtype)
+                    cur_embeds = torch.cat([prefix, tok_embeds], dim=1)
                 else:
-                    toks, typs, msk = packet.tokens, packet.token_types, packet.token_mask
-                b_tok = torch.tensor([toks], dtype=torch.float32, device=self.device)
-                b_typ = torch.tensor([typs], dtype=torch.long, device=self.device)
-                b_msk = torch.tensor([msk], dtype=torch.long, device=self.device)
-                p_ids = self.tokenizer.encode(
-                    self._format_input_text(user_text, history), add_special_tokens=False
-                )
-                input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
-                prompt_embeds = emb_layer(input_ids)
-                emb_dtype = prompt_embeds.dtype
-                brain_all = self.brain_encoder(b_tok, b_typ, b_msk).to(emb_dtype)
-                # Drop masked-out brain slots at batch=1 so no padding mask is needed in KV decode.
-                active_idx = [i for i, m in enumerate(msk) if m]
-                if not active_idx:
-                    active_idx = [0]
-                brain_embeds = brain_all[:, active_idx, :]
-                think_start = self.thinker.think_start.to(emb_dtype)
-                speak_start = self.thinker.speak_start.to(emb_dtype)
-                cur_embeds = torch.cat([brain_embeds, prompt_embeds, think_start], dim=1)
-                steps = max(1, min(4, int(packet.n_think_steps)))
-                for _ in range(steps):
-                    out = self.model(
-                        inputs_embeds=cur_embeds,
-                        output_hidden_states=True,
-                        use_cache=False,
+                    if getattr(self, "use_assoc", False) and hasattr(packet, "all_tokens"):
+                        toks, typs, msk = packet.all_tokens()
+                    else:
+                        toks, typs, msk = packet.tokens, packet.token_types, packet.token_mask
+                    b_tok = torch.tensor([toks], dtype=torch.float32, device=self.device)
+                    b_typ = torch.tensor([typs], dtype=torch.long, device=self.device)
+                    b_msk = torch.tensor([msk], dtype=torch.long, device=self.device)
+                    if getattr(self, "steering", None) is not None:
+                        self._active_steering = self.steering(b_tok, b_msk)
+                    p_ids = self.tokenizer.encode(
+                        self._format_input_text(user_text, history), add_special_tokens=False
                     )
-                    h_last = out.hidden_states[-1][:, -1, :].float()
-                    thought_emb = self.thinker.next_embedding(h_last).to(emb_dtype).unsqueeze(1)
-                    cur_embeds = torch.cat([cur_embeds, thought_emb], dim=1)
-                cur_embeds = torch.cat([cur_embeds, speak_start], dim=1)
+                    input_ids = torch.tensor([p_ids], dtype=torch.long, device=self.device)
+                    prompt_embeds = emb_layer(input_ids)
+                    emb_dtype = prompt_embeds.dtype
+                    brain_all = self.brain_encoder(b_tok, b_typ, b_msk).to(emb_dtype)
+                    # Drop masked-out brain slots at batch=1 so no padding mask is needed in KV decode.
+                    active_idx = [i for i, m in enumerate(msk) if m]
+                    if not active_idx:
+                        active_idx = [0]
+                    brain_embeds = brain_all[:, active_idx, :]
+                    think_start = self.thinker.think_start.to(emb_dtype)
+                    speak_start = self.thinker.speak_start.to(emb_dtype)
+                    cur_embeds = torch.cat([brain_embeds, prompt_embeds, think_start], dim=1)
+                    steps = max(1, min(4, int(packet.n_think_steps)))
+                    for _ in range(steps):
+                        out = self.model(
+                            inputs_embeds=cur_embeds,
+                            output_hidden_states=True,
+                            use_cache=False,
+                        )
+                        h_last = out.hidden_states[-1][:, -1, :].float()
+                        thought_emb = self.thinker.next_embedding(h_last).to(emb_dtype).unsqueeze(1)
+                        cur_embeds = torch.cat([cur_embeds, thought_emb], dim=1)
+                    cur_embeds = torch.cat([cur_embeds, speak_start], dim=1)
 
-            eos_id = self.tokenizer.eos_token_id
-            newline_ids = set(self.tokenizer.encode("\n", add_special_tokens=False))
-            generated = []
-            hit_limit = True
-            past = None
-            for _ in range(packet.max_tokens):
-                out = self.model(inputs_embeds=cur_embeds, past_key_values=past, use_cache=True)
-                past = out.past_key_values
-                logits = out.logits[:, -1, :].float()
-                next_id = self._sample_next(logits, temperature, top_p)
-                if next_id == eos_id or (next_id in newline_ids and len(generated) > 0):
-                    hit_limit = False
-                    break
-                generated.append(next_id)
-                next_t = torch.tensor([[next_id]], dtype=torch.long, device=self.device)
-                cur_embeds = emb_layer(next_t)
+                eos_id = self.tokenizer.eos_token_id
+                newline_ids = set(self.tokenizer.encode("\n", add_special_tokens=False))
+                generated = []
+                hit_limit = True
+                past = None
+                for _ in range(packet.max_tokens):
+                    out = self.model(inputs_embeds=cur_embeds, past_key_values=past, use_cache=True)
+                    past = out.past_key_values
+                    logits = out.logits[:, -1, :].float()
+                    next_id = self._sample_next(logits, temperature, top_p)
+                    if next_id == eos_id or (next_id in newline_ids and len(generated) > 0):
+                        hit_limit = False
+                        break
+                    generated.append(next_id)
+                    next_t = torch.tensor([[next_id]], dtype=torch.long, device=self.device)
+                    cur_embeds = emb_layer(next_t)
+            finally:
+                self._active_steering = None
             text = self.tokenizer.decode(generated, skip_special_tokens=True)
             return _trim_incomplete_tail(text, hit_limit)
 
@@ -956,6 +1072,8 @@ class ThoughtBridge:
                 "mode": self.mode,
                 "use_perception": has_perc,
                 "use_assoc": has_assoc,
+                "use_steering": self.steering is not None,
+                "n_steer_layers": self.n_steer_layers,
                 "d_perception": D_PERCEPTION if has_perc else 0,
                 "base_model": self.model_name,
                 "d_thought": self.d_thought,
@@ -981,6 +1099,8 @@ class ThoughtBridge:
         meta = json.loads((out_dir / "thought_bridge.json").read_text(encoding="utf-8"))
         ver = meta.get("version")
         use_assoc = False
+        use_steering = bool(meta.get("use_steering", False))
+        n_steer_layers = int(meta.get("n_steer_layers", 8))
         if ver == 27:
             mode = "legacy"
             use_perception = False
@@ -1011,6 +1131,8 @@ class ThoughtBridge:
             max_brain_tokens=meta.get("max_brain_tokens", MAX_BRAIN_TOKENS),
             use_perception=use_perception,
             use_assoc=use_assoc,
+            use_steering=use_steering,
+            n_steer_layers=n_steer_layers,
             dtype=dtype,
             emb_std=meta.get("emb_std"),
             device=device,

@@ -172,6 +172,8 @@ def main():
     parser.add_argument("--perception-epochs", type=int, default=25)
     parser.add_argument("--perception-lr", type=float, default=1e-3)
     parser.add_argument("--no-assoc", action="store_true", help="Disable V31 AssociativeMemoryLayer tokens")
+    parser.add_argument("--no-steering", action="store_true", help="Disable V31.1 BrainActivationSteering hooks")
+    parser.add_argument("--steer-layers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -205,6 +207,7 @@ def main():
 
     use_perception = args.mode == "drive" and args.perception_epochs > 0
     use_assoc = args.mode == "drive" and not args.no_assoc
+    use_steering = args.mode == "drive" and not args.no_steering
     bridge = ThoughtBridge(
         args.model,
         mode=args.mode,
@@ -214,13 +217,16 @@ def main():
         lora_dropout=args.lora_dropout,
         use_perception=use_perception,
         use_assoc=use_assoc,
+        use_steering=use_steering,
+        n_steer_layers=args.steer_layers,
         dtype=args.dtype,
     )
     n_train = sum(p.numel() for p in bridge.trainable_parameters())
     print(
         f"[thought_bridge] device={bridge.device} model_dtype={bridge.model_dtype} "
         f"emb_std={bridge.emb_std:.4f} chat_template={bridge._uses_chat_template()} "
-        f"wernicke={use_perception} assoc={use_assoc} max_brain_tokens={bridge.max_brain_tokens} "
+        f"wernicke={use_perception} assoc={use_assoc} "
+        f"steering={use_steering}({bridge.n_steer_layers}L) max_brain_tokens={bridge.max_brain_tokens} "
         f"trainable_params={n_train:,} lora_layers={len(bridge.lora_modules)} "
         f"lr_brain={args.lr:.1e} lr_lora={args.lora_lr:.1e} grad_accum={args.grad_accum}",
         flush=True,

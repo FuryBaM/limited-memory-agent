@@ -24,7 +24,7 @@ def contextual_features(features):
             nodes['coercion'] = 1
         if p_pressure >= 0.55:
             nodes['pressure'] = 'coercion' if p_coercion >= 0.55 else 'debt'
-        if p_contradiction >= 0.65:
+        if p_contradiction >= 0.65 and (p_pressure >= 0.45 or p_coercion >= 0.45):
             nodes['contradiction'] = 1
         if p_friction >= 0.65:
             nodes['friction'] = 'high'

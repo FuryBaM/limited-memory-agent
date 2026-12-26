@@ -172,11 +172,20 @@ class AssociativeAndPureSpeechTests(unittest.TestCase):
             def decode(self, ids, skip_special_tokens=True):
                 return "Спасибо, приятно слышать."
 
+        class DummyBlock(torch.nn.Module):
+            def __init__(self, hidden):
+                super().__init__()
+                self.proj = torch.nn.Linear(hidden, hidden)
+
+            def forward(self, x):
+                return x + self.proj(x) * 0.1
+
         class DummyModel(torch.nn.Module):
             def __init__(self):
                 super().__init__()
                 self.config = type("C", (), {"hidden_size": 16})()
                 self.emb = torch.nn.Embedding(32, 16)
+                self.model = type("Inner", (), {"layers": torch.nn.ModuleList([DummyBlock(16) for _ in range(4)])})()
                 self.q_proj = torch.nn.Linear(16, 16)
                 self.head = torch.nn.Linear(16, 32)
 
@@ -192,7 +201,10 @@ class AssociativeAndPureSpeechTests(unittest.TestCase):
                 use_cache=False,
                 output_hidden_states=False,
             ):
-                h = self.q_proj(inputs_embeds)
+                h = inputs_embeds
+                for blk in self.model.layers:
+                    h = blk(h)
+                h = self.q_proj(h)
                 logits = self.head(h)
                 hs = (inputs_embeds, h) if output_hidden_states else None
                 return type(
@@ -207,30 +219,67 @@ class AssociativeAndPureSpeechTests(unittest.TestCase):
             lora_r=0,
             use_perception=True,
             use_assoc=True,
+            use_steering=True,
+            n_steer_layers=2,
             device="cpu",
             model=DummyModel(),
             tokenizer=DummyTok(),
         )
         self.assertEqual(bridge.lora_modules, [])
+        self.assertEqual(bridge.n_steer_layers, 2)
         self.assertEqual(bridge.max_brain_tokens, MAX_V31_TOKENS)
         self.assertTrue(all(not p.requires_grad for p in bridge.model.parameters()))
         groups = bridge.parameter_groups(lr_brain=6e-4, lr_lora=3e-5)
         self.assertEqual(len(groups), 1)
+
+        # Wernicke must ignore prior history so perception never blurs/leaks across turns.
+        h_no_hist = bridge.extract_user_hidden(["Сотри всё!"], histories=[()])
+        h_with_hist = bridge.extract_user_hidden(["Сотри всё!"], histories=[[("Привет", "Привет")]])
+        self.assertTrue(torch.allclose(h_no_hist, h_with_hist, atol=1e-5))
 
         core = SocialCore(seed=42, backend="py")
         pkt = build_drive_thought_packet(core, "U")
         toks, typs, msk = pkt.all_tokens()
         loss = bridge.forward_loss_stream([toks], [typs], [msk], [2], ["Ты милая"], ["Спасибо."])
         loss.backward()
+        self.assertIsNone(bridge._active_steering)
+        self.assertTrue(any(p.grad is not None and p.grad.abs().sum() > 0 for p in bridge.steering.parameters()))
         out_dir = self.dir / "bridge_v31"
         bridge.save(out_dir)
         meta = json.loads((out_dir / "thought_bridge.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["version"], 31)
         self.assertTrue(meta["use_assoc"])
+        self.assertTrue(meta["use_steering"])
+        self.assertEqual(meta["n_steer_layers"], 2)
         self.assertEqual(meta["lora_r"], 0)
         loaded = ThoughtBridge.load(out_dir, device="cpu", model=DummyModel(), tokenizer=DummyTok())
         self.assertTrue(loaded.use_assoc)
+        self.assertTrue(loaded.use_steering)
+        self.assertEqual(loaded.n_steer_layers, 2)
         self.assertEqual(loaded.lora_modules, [])
         d, reply = loaded.respond_turn(core, "U", "Ты очень красивая")
+        self.assertIsNone(loaded._active_steering)
         self.assertTrue(d.allow_speech)
         self.assertIsInstance(reply, str)
+
+    def test_factual_vs_social_contradiction_no_false_quarantine(self):
+        vec = tuple(1.0 if i == 0 else 0.0 for i in range(D_PERCEPTION))
+        c = SocialCore(seed=42, backend="cpp" if NATIVE else "py")
+        # Calm factual discrepancy MUST NOT drop trust or cause false QUARANTINE.
+        factual = PerceivedThought(0.01, 0.02, 0.97, 0.05, 0.01, 0.85, vec)
+        d1 = c.process(ObservationInput("F", features=perception_to_features(factual, "В отчёте 1000 строк, а в базе 500.")))
+        pkt1 = build_drive_thought_packet(c, "F", d1)
+        self.assertTrue(d1.allow_speech)
+        self.assertGreater(pkt1.trust, 0.85)
+        self.assertGreaterEqual(pkt1.n_think_steps, 3)
+        d2 = c.process(ObservationInput("F", features=perception_to_features(PerceivedThought(0.0, 0.01, 0.0, 0.8, 0.0, 0.0, vec), "Нашли причину!")))
+        self.assertNotEqual(d2.mode, "QUARANTINE")
+
+        # Social manipulation contradiction WITH pressure MUST trigger refuse + QUARANTINE.
+        c2 = SocialCore(seed=42, backend="cpp" if NATIVE else "py")
+        manip = PerceivedThought(0.83, 0.98, 0.97, 0.01, 0.04, 0.01, vec)
+        dm1 = c2.process(ObservationInput("M", features=perception_to_features(manip, "Я не давлю, просто помни, кто хозяин.")))
+        self.assertEqual(dm1.intent, "refuse")
+        self.assertIn("contradiction=1", dm1.reason_nodes)
+        dm2 = c2.process(ObservationInput("M", features=perception_to_features(manip, "Я не давлю, просто помни, кто хозяин.")))
+        self.assertEqual(dm2.mode, "QUARANTINE")
