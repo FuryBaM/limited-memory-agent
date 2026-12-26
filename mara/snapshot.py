@@ -81,6 +81,8 @@ def pack(core, *, tensor_manifest=False):
     data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
     if len(core.associative) > 0:
         data['associative'] = core.associative.dump()
+    if core.metabolism.enabled:
+        data['metabolism'] = core.metabolism.dump()
     if core.scale != BrainScale():
         data['brain_scale'] = asdict(core.scale)
     return data
@@ -138,6 +140,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
         extra.add('synaptic')
     if 'associative' in data:
         extra.add('associative')
+    if 'metabolism' in data:
+        extra.add('metabolism')
     if 'brain_scale' in data:
         extra.add('brain_scale')
     scale = BrainScale(**data.get('brain_scale',{}))
@@ -286,6 +290,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
         layer.migrate(core.lexicon.entries)
     if 'associative' in data:
         core.associative.restore(data['associative'])
+    if 'metabolism' in data:
+        core.metabolism.restore(data['metabolism'])
     return core
 
 

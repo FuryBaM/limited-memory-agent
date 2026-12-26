@@ -46,6 +46,7 @@ class Trace:
     frame_tokens: tuple[str, ...] = ()
     baseline: Baseline | None = None
     trial: Trial | None = None
+    cost_override: float | None = None
 
     @property
     def signature(self):
@@ -53,7 +54,7 @@ class Trace:
 
     @property
     def effort_cost(self):
-        return EFFORT[self.action]
+        return self.cost_override if self.cost_override is not None else EFFORT[self.action]
 
 
 class PlasticField:
@@ -81,6 +82,7 @@ class PlasticField:
         self.last_recall = None
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
+        self.last_delta_w = 0.
 
     @property
     def active(self):
@@ -130,9 +132,11 @@ class PlasticField:
         self.delta_reason = 'neutral'
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
+        self.last_delta_w = 0.
         self.perception_vec = None
         self.perception_scores = None
         self.last_recall = None
+        self.last_delta_w = 0.
         self._zones['active'].store.tick(.995 ** (1 + plasticity))
 
     @staticmethod
@@ -160,6 +164,7 @@ class PlasticField:
             self.pruned += 1
         for key in missing:
             table[key] = Parameter(initial)
+            self.last_delta_w += abs(initial) + .15
 
     def _promote(self, key, param):
         active = self._zones['active']
@@ -231,7 +236,9 @@ class PlasticField:
             if p is None or (self.plastic_frozen and p.zone == 'plastic'):
                 continue
             p.observations += 1
+            w_before = p.weight
             self._zones['active'].store.backend.update64(p,net,rate,0.,.5)
+            self.last_delta_w += abs(p.weight - w_before)
             if p.zone == 'plastic' and p.heat >= 2.5:
                 self._promote(key, p)
 
@@ -246,17 +253,33 @@ class PlasticField:
         expected = min(1., max(0., (shared.weight + trace.effort_cost) / .5))
         return abs(expected - float(signature != trace.signature))
 
-    def spend(self, action):
-        if EFFORT[action] > self.energy:
-            raise ValueError('insufficient energy')
-        self.energy -= EFFORT[action]
-        if action == 'silence':
-            self.energy = min(1., self.energy + REST)
+    def weight_norm_mean(self):
+        total = 0.
+        count = 0
+        for zone in self._zones.values():
+            for p in zone.values():
+                total += abs(p.weight)
+                count += 1
+        return total / count if count else 0.
+
+    def spend(self, action, *, cost_override=None):
+        if cost_override is None:
+            if EFFORT[action] > self.energy:
+                raise ValueError('insufficient energy')
+            self.energy -= EFFORT[action]
+            if action == 'silence':
+                self.energy = min(1., self.energy + REST)
+        else:
+            cost = max(0., min(self.energy, float(cost_override)))
+            self.energy -= cost
+            if action == 'silence':
+                self.energy = min(1., self.energy + REST)
+            self.energy = max(0., min(1., self.energy))
         self.encounters += 1
         self.skipped += int(action in ('silence', 'brush_off'))
         self.energy_sum += self.energy
 
-    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None, controls=Controls(), distance=0., tactics=None):
+    def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None, controls=Controls(), distance=0., tactics=None, action_cost_scale=1.):
         parts = projections(signal, self.energy, trust)
         votes = {}
         candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
@@ -266,7 +289,7 @@ class PlasticField:
         if protected:
             candidates = (('refuse', .38),)
         for action, initial in candidates:
-            cost = EFFORT[action]
+            cost = EFFORT[action] * action_cost_scale
             if cost > self.energy:
                 continue
             votes_by_zone = {'plastic': 0., 'active': 0.}
@@ -297,11 +320,11 @@ class PlasticField:
             # of one short response is the reference point.
             if cost:
                 # Modulate only evidence that passed V23's reliability gate.
-                score += self.assoc_score * (6 + .25*self.token_cosine) * (cost - EFFORT['brush_off'])
+                score += self.assoc_score * (6 + .25*self.token_cosine) * (cost - EFFORT['brush_off'] * action_cost_scale)
             # Under friction explore untried, inexpensive responses. Once
             # tried, only their measured return competes with resting.
             if tokens and p is None and cost:
-                score += max(0., -self.assoc_score) * unseen * (EFFORT['engage'] - cost)
+                score += max(0., -self.assoc_score) * unseen * (EFFORT['engage'] * action_cost_scale - cost)
             if not protected:
                 if cost:
                     score -= controls.energy_guard * (1 - self.energy) + distance
@@ -365,7 +388,9 @@ class PlasticField:
             rate = 1 + trace.trial.controls.plasticity_rate if trace.trial else 1.
             rate = .23 * rate / (1 + support / EFFORT['engage'])
             p.observations += 1
+            w_before = p.weight
             self._zones['active'].store.backend.update64(p,net,rate,.55,.72)
+            self.last_delta_w += abs(p.weight - w_before)
             if p.zone == 'plastic' and p.heat >= 2.2 and p.weight > 0:
                 self._promote(key, p)
 

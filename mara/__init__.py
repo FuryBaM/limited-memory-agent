@@ -13,6 +13,7 @@ from .broca import render
 from .frames import BrocaFrames
 from .report import render_self_report
 from .associative import AssociativeMemoryLayer, AssociativeRecall, D_ASSOC
+from .metabolism import MetabolicConfig, MetabolicPlasticity, MetabolicReport
 from .sleep import SleepEpisode, SleepReplayBuffer, SleepReport
 from .perception import (
     D_PERCEPTION,

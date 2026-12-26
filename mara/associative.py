@@ -66,6 +66,7 @@ class AssociativeMemoryLayer:
         self.d_assoc = d_assoc
         self.frozen = bool(frozen)
         self._traces: list[AssociativeTrace] = []
+        self.last_delta_w: float = 0.0
 
     def __len__(self) -> int:
         return len(self._traces)
@@ -75,9 +76,15 @@ class AssociativeMemoryLayer:
         return tuple(self._traces)
 
     def decay(self, gamma: float = 0.995) -> None:
+        self.last_delta_w = 0.0
         g = _clamp(gamma, 0.0, 1.0)
         for tr in self._traces:
             tr.heat *= g
+
+    def weight_norm_mean(self) -> float:
+        if not self._traces:
+            return 0.0
+        return sum(abs(tr.valence) * min(1.0, tr.heat / 5.0) for tr in self._traces) / len(self._traces)
 
     def recall(self, cue_vec, top_k: int = 2) -> AssociativeRecall:
         zeros = (0.0,) * self.d_assoc
@@ -141,6 +148,9 @@ class AssociativeMemoryLayer:
 
         if best_idx >= 0 and best_sim >= MERGE_COSINE:
             tr = self._traces[best_idx]
+            old_cue = tr.cue
+            old_imp = tr.imprint
+            old_val = tr.valence
             tr.cue = _fold_norm(
                 [(1.0 - a) * tr.cue[i] + a * cue[i] for i in range(self.d_assoc)],
                 self.d_assoc,
@@ -154,6 +164,11 @@ class AssociativeMemoryLayer:
             tr.energy_bias = _clamp((1.0 - a) * tr.energy_bias + a * e_val, 0.0, 1.0)
             tr.heat = min(1e6, tr.heat + 1.0 + abs(d_val))
             tr.obs += 1
+            self.last_delta_w += (
+                math.sqrt(sum((x - y) ** 2 for x, y in zip(old_cue, tr.cue)))
+                + math.sqrt(sum((x - y) ** 2 for x, y in zip(old_imp, tr.imprint)))
+                + abs(tr.valence - old_val)
+            )
             return True
 
         new_trace = AssociativeTrace(
@@ -173,6 +188,7 @@ class AssociativeMemoryLayer:
             self._traces[victim] = new_trace
         else:
             self._traces.append(new_trace)
+        self.last_delta_w += 1.0 + abs(d_val)
         return True
 
     def resized(self, new_cap: int) -> "AssociativeMemoryLayer":

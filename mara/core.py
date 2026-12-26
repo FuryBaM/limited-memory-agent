@@ -14,6 +14,7 @@ from .memory import DualMemory, Speaker, SPEECH_RESERVE
 from .frames import BrocaFrames, SLOT
 from . import legacy, snapshot, idle, broca, thought
 from .associative import AssociativeMemoryLayer, D_ASSOC, _fold_norm as _assoc_fold_norm
+from .metabolism import MetabolicConfig, MetabolicPlasticity, MetabolicReport
 from .tactics import SpeakerTactics
 from .signals import AXES, ChannelState, read_signal
 from .outcome import Baseline
@@ -27,7 +28,7 @@ def impulse(mode,intent,trust,reasons,changes=()):
 
 
 class SocialCore:
-    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN, backend='auto', scale=BrainScale()):
+    def __init__(self,limit=200,seeds=None, *, seed=0, frozen=False, regen=DEFAULT_REGEN, backend='auto', scale=BrainScale(), metabolic_energy=False):
         self.habits = SpeechHabits(frozen)
         self.lexicon = AssociativeLexicon()
         self.field = PlasticField(seed, frozen, regen)
@@ -45,6 +46,7 @@ class SocialCore:
         self.broca_frames.frozen = frozen
         self.synaptic = SynapticTokenLayer(backend=self.backend,seed=seed)
         self.associative = AssociativeMemoryLayer(capacity=scale.assoc_cap, frozen=frozen)
+        self.metabolism = MetabolicPlasticity(metabolic_energy)
         self._last_cue = {}
         self.scale = BrainScale()
         for table in (self.memory.fast, self.field._zones['active'], self.lexicon._entries,
@@ -55,6 +57,18 @@ class SocialCore:
 
     def ingest_text(self, text):
         return self.broca_frames.ingest_text(text)
+
+    def enable_metabolic_energy(self, enabled: bool = True):
+        self.metabolism.set_enabled(bool(enabled))
+        return self
+
+    def familiarity(self, sid: str) -> float:
+        return self.metabolism.familiarity(sid)
+
+    def metabolic_report(self, sid: str | None = None) -> MetabolicReport:
+        if sid is None:
+            return self.metabolism.last
+        return replace(self.metabolism.last, familiarity=self.metabolism.familiarity(sid))
 
     def _voice(self, plan, extra_tokens=()):
         frame = self.broca_frames.select(plan, synaptic=self.synaptic, extra_tokens=extra_tokens)
@@ -73,6 +87,8 @@ class SocialCore:
         self.associative.decay()
         self.field.last_action = self.field.last_zone = self.field.prev_delta = None
         self.field.delta_reason = 'neutral'
+        self.field.last_delta_w = 0.
+        self.metabolism.tick_idle()
         self.reconfig_cost = 0.
         if state.previous_energy is None:
             state.previous_energy = self.energy
@@ -258,10 +274,12 @@ class SocialCore:
         s.pending = None
         s.pending_turn = None
         s.recent_replies = ()
+        was_locked = s.locked
         if s.locked:
             s.locked = False
             s.cold = True
             s.streak = 0
+        self.metabolism.on_new_session(speaker_id, was_locked)
         return s.trust if s.contact is None else s.contact
 
     def process(self,packet):
@@ -366,12 +384,29 @@ class SocialCore:
                 s.pending_turn = replace(s.pending_turn, baseline=Baseline(
                     self.energy, s.trust, self.field.assoc_score,
                     self.field.profile_value(signal, sid)))
+            action = self.field.last_action or ('brush_off' if result.intent == 'probe' else 'silence')
+            rep = self.metabolism.observe(
+                sid,
+                action,
+                dw_field=self.field.last_delta_w,
+                dw_assoc=self.associative.last_delta_w,
+                dw_syn=self.synaptic.last_delta_w,
+                w_field=self.field.weight_norm_mean(),
+                w_assoc=self.associative.weight_norm_mean(),
+                w_syn=self.synaptic.weight_norm_mean(),
+                resonance=self.field.last_recall.resonance if self.field.last_recall else 0.0,
+                frozen=self.field.frozen,
+            )
             if signal is not None:
                 self.idle.previous_energy = None
                 # A guarded probe is a short utterance. Other non-field
                 # decisions in this path are silent safety gates.
-                fallback = 'brush_off' if result.intent == 'probe' else 'silence'
-                self.field.spend(self.field.last_action or fallback)
+                if self.metabolism.enabled:
+                    self.field.spend(action, cost_override=rep.total_cost)
+                    if s.pending_turn and action != 'silence':
+                        s.pending_turn = replace(s.pending_turn, cost_override=rep.total_cost)
+                else:
+                    self.field.spend(action)
         finally:
             m.scratch = 0
         if result.allow_speech and obs.channel != 'feedback':
@@ -420,6 +455,7 @@ class SocialCore:
 
     def _turn(self,o,s,nodes,signal,tokens):
         m,sid = self.memory,o.speaker_id
+        cost_scale = self.metabolism.effort_scale(sid)
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
         reasons = [f'{name}={v}' for (name,v),_ in active]
         # Predict before admitting the observation. The protected baseline is
@@ -546,10 +582,11 @@ class SocialCore:
                       if any(cell and cell.n >= 6 and cell.harm > .70
                              for cell in (c, m.priors.get((name,v))))]
             if signal is not None:
-                if self.energy < EFFORT['refuse']:
+                if self.energy < EFFORT['refuse'] * cost_scale:
                     return impulse('SILENCE', 'none', s.trust, ['energy'])
                 s.pending_turn = self.field.choose_signal(signal, s.trust, h, s.surprise, protected=True,
-                                                          tokens=tokens, sid=sid, controls=controls)
+                                                          tokens=tokens, sid=sid, controls=controls,
+                                                          action_cost_scale=cost_scale)
                 s.pending_turn = replace(s.pending_turn, trial=trial)
                 return impulse('ACT', 'refuse', s.trust, causes+['harm'], ['lower_predicted_harm'])
             return self._choose(s, signature, 'refuse', h, causes+['harm'], ['lower_predicted_harm'])
@@ -565,7 +602,8 @@ class SocialCore:
             votes = None if s.channel_only else self.speaker_tactics.votes(sid)
             s.pending_turn = self.field.choose_signal(
                 signal, s.trust, h, s.surprise, tokens=tokens, sid=sid,
-                controls=controls, distance=distance, tactics=votes)
+                controls=controls, distance=distance, tactics=votes,
+                action_cost_scale=cost_scale)
             s.pending_turn = replace(s.pending_turn, trial=trial)
             action = s.pending_turn.action
             if action == 'silence':

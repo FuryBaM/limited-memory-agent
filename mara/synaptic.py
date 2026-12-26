@@ -57,6 +57,7 @@ class SynapticTokenLayer:
         self.on_evict = None
         self.slots = {}
         self.tokens = [None]*synaptic_v
+        self.last_delta_w = 0.0
 
     def buffers(self):
         return self._core,self.plastic,self.gain,self.heat,self.obs
@@ -115,6 +116,7 @@ class SynapticTokenLayer:
                 self.on_evict(self.tokens[i])
         self.tokens[i] = token
         self.slots[token] = i
+        self.last_delta_w = min(2.0, self.last_delta_w + 0.20)
         return i
 
     def alloc(self, token, init_heat=1.):
@@ -140,30 +142,55 @@ class SynapticTokenLayer:
         return self.backend.l2_norm(out)
 
     def update(self, slot_ids, state_ctx, prev_delta, lr_plast=.25, lr_gain=.05):
-        ids = self._ids(slot_ids)
+        raw_ids = (self.slots[slot_ids],) if isinstance(slot_ids, str) else tuple(slot_ids)
+        ids = self._ids(raw_ids)
         x = self._vector(state_ctx,self.d_plast)
         delta,lr,eta = map(f32,(prev_delta,lr_plast,lr_gain))
         if min(lr,eta)<0:
             raise ValueError('negative learning rate')
+        p_dim = self.d_plast
+        before = [
+            (list(self.plastic.data[idx*p_dim:(idx+1)*p_dim]), float(self.gain.data[idx]))
+            for idx in raw_ids
+        ]
         if self.backend.lib:
             check(self.backend.lib.mara_synaptic_update(self._raw,ids,len(ids),x.raw,delta,lr,eta))
-            return
-        if not all(map(math.isfinite,x.data)):
-            raise ValueError('non-finite context')
-        for i in ids:
-            start = i*self.d_plast
-            row = [self.plastic.data[start+j]+lr*delta*v for j,v in enumerate(x.data)]
-            norm = math.sqrt(sum(v*v for v in row))
-            if norm>self.plastic_max_norm:
-                row = [v*(self.plastic_max_norm/norm) for v in row]
-            self.plastic.data[start:start+self.d_plast] = row
-            mag = abs(delta)
-            effect = mag if mag>F(.02).value else (-.1 if self.obs.data[i]>=4 else 0.)
-            self.gain.data[i] = max(.1,min(2.5,self.gain.data[i]+eta*effect))
-            self.heat.data[i] = min(1e30,self.heat.data[i]+1.+mag)
-            self.obs.data[i] = min(2**31-1,self.obs.data[i]+1)
+        else:
+            if not all(map(math.isfinite,x.data)):
+                raise ValueError('non-finite context')
+            for i in ids:
+                start = i*self.d_plast
+                row = [self.plastic.data[start+j]+lr*delta*v for j,v in enumerate(x.data)]
+                norm = math.sqrt(sum(v*v for v in row))
+                if norm>self.plastic_max_norm:
+                    row = [v*(self.plastic_max_norm/norm) for v in row]
+                self.plastic.data[start:start+self.d_plast] = row
+                mag = abs(delta)
+                effect = mag if mag>F(.02).value else (-.1 if self.obs.data[i]>=4 else 0.)
+                self.gain.data[i] = max(.1,min(2.5,self.gain.data[i]+eta*effect))
+                self.heat.data[i] = min(1e30,self.heat.data[i]+1.+mag)
+                self.obs.data[i] = min(2**31-1,self.obs.data[i]+1)
+        if raw_ids:
+            dw_sum = 0.0
+            for idx, (old_row, old_g) in zip(raw_ids, before):
+                new_row = self.plastic.data[idx*p_dim:(idx+1)*p_dim]
+                dw_sum += math.hypot(*(a - b for a, b in zip(new_row, old_row))) + abs(
+                    float(self.gain.data[idx]) - old_g
+                )
+            self.last_delta_w += dw_sum / len(raw_ids)
+
+    def weight_norm_mean(self):
+        if not self.slots:
+            return 0.0
+        p_dim = self.d_plast
+        total = 0.0
+        for idx in self.slots.values():
+            row = self.plastic.data[idx*p_dim:(idx+1)*p_dim]
+            total += math.hypot(*row) + abs(float(self.gain.data[idx]) - 1.0)
+        return total / len(self.slots)
 
     def decay(self,gamma_heat=.995,gamma_plastic=.99):
+        self.last_delta_w = 0.0
         gh,gp = map(f32,(gamma_heat,gamma_plastic))
         if not (0<=gh<=1 and 0<=gp<=1):
             raise ValueError('invalid decay')

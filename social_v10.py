@@ -318,10 +318,12 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
                     v, text = respond(core, ObservationInput(sid, features=adapter.extract(cmd)))
             brain = core.field.diagnostics()
             delta = '-' if brain['prev_delta'] is None else f'{brain["prev_delta"]:+.2f}'
+            meta = (f' fam={core.familiarity(sid):.2f} dw={core.metabolism.last.delta_w:.2f}'
+                    if core.metabolism.enabled else '')
             print(f'[стенд] {sid} trust={v.trust_level:.3f} mode={v.mode} intent={v.intent} '
                   f'allow_speech={v.allow_speech} used={core.memory.used} '
                   f'active={brain["active"]}/{core.field.active_limit} plastic={brain["plastic"]}/{brain["plastic_capacity"]} '
-                  f'energy={core.energy:.2f} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
+                  f'energy={core.energy:.2f}{meta} assoc={brain["assoc_band"][:3]}({brain["assoc_score"]:+.2f}) '
                   f'lex={len(core.lexicon)}/{core.lexicon.capacity} action={brain["action"] or "-"} zone={brain["zone"] or "-"} '
                   f'habit={core.habits.dominant()} prev_delta={delta}({v.delta_reason}) pruned={brain["pruned"]} '
                   f'stress={core.self_regulation.stress} self=guard:{core.last_controls.energy_guard:+.2f},'
@@ -351,6 +353,7 @@ if __name__=='__main__':
     parser.add_argument('--export-broca', type=Path, help='Экспортировать отдельный речевой адаптер Broca (LoRA)')
     parser.add_argument('--attach-broca', type=Path, help='Пристыковать отдельный речевой адаптер Broca (LoRA)')
     parser.add_argument('--thought-bridge', type=Path, help='Путь к папке ThoughtBridge (V27, требует torch/transformers)')
+    parser.add_argument('--metabolic', action='store_true', help='Включить метаболизм энергии по |ΔW| и |W| (V34)')
     parser.add_argument('--scale', help='plastic=4096,self_reg=256,synaptic_v=2048,d_core=64,d_plast=16,tactics=128,broca=1024,broca_ctx=4096')
     args = parser.parse_args()
     if not 0 <= args.idle_sec < float('inf'):
@@ -377,6 +380,8 @@ if __name__=='__main__':
             core = SocialCore.load(args.state,backend=args.backend)
         else:
             core = SocialCore(seed=args.seed,backend=args.backend)
+        if args.metabolic:
+            core.enable_metabolic_energy(True)
         if args.attach_broca:
             core.attach_broca(args.attach_broca)
         if args.scale:
