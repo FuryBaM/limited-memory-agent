@@ -38,14 +38,67 @@ DISTILL_PROMPTS = (
 )
 
 
-def _iter_local_texts(paths):
+_SPECIAL_TAGS = ("<|bos|>", "<|eos|>", "<|user|>", "<|mara|>", "<|sys|>", "<|pad|>")
+
+
+def _is_clean_russian_line(line: str, min_cyrillic_ratio: float = 0.55) -> bool:
+    """Return True if a line is predominantly clean Cyrillic without foreign/formula noise."""
+    s = line
+    for tag in _SPECIAL_TAGS:
+        s = s.replace(tag, "")
+    cyr = 0
+    latin = 0
+    alpha = 0
+    for ch in s:
+        if ch.isalpha():
+            alpha += 1
+            cl = ch.lower()
+            if ("а" <= cl <= "я") or cl == "ё":
+                cyr += 1
+            elif "a" <= cl <= "z":
+                latin += 1
+    if cyr < 1 or alpha == 0:
+        return False
+    weird = alpha - cyr - latin
+    if (cyr / alpha) < min_cyrillic_ratio:
+        return False
+    if weird > 1 or (weird / alpha) > 0.05:
+        return False
+    return True
+
+
+def _clean_russian_text(text: str, min_cyrillic_ratio: float = 0.55) -> str:
+    """Filter non-Cyrillic/noisy lines from prose or dialogue texts."""
+    if not text:
+        return ""
+    is_dialogue = "<|user|>" in text or "<|mara|>" in text
+    kept = [
+        ln
+        for ln in text.splitlines()
+        if ln.strip() and _is_clean_russian_line(ln, min_cyrillic_ratio=min_cyrillic_ratio)
+    ]
+    if not kept:
+        return ""
+    joined = "\n".join(kept).strip()
+    if is_dialogue:
+        if "<|user|>" not in joined or "<|mara|>" not in joined:
+            return ""
+        return joined
+    return joined if len(joined) >= 16 else ""
+
+
+def _iter_local_texts(paths, clean_ru: bool = True):
     for p in paths:
         path = Path(p)
         if not path.exists():
             continue
         if path.is_dir():
             for fp in sorted(path.rglob("*.txt")):
-                yield fp.read_text(encoding="utf-8", errors="ignore")
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+                if clean_ru:
+                    txt = _clean_russian_text(txt)
+                if txt:
+                    yield txt
         elif path.suffix.lower() == ".jsonl":
             for line in path.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
                 line = line.strip()
@@ -55,11 +108,19 @@ def _iter_local_texts(paths):
                     obj = json.loads(line)
                     txt = obj.get("text") or obj.get("reply") or ""
                     if txt:
-                        yield str(txt)
+                        txt = str(txt)
+                        if clean_ru:
+                            txt = _clean_russian_text(txt)
+                        if txt:
+                            yield txt
                 except json.JSONDecodeError:
                     continue
         else:
-            yield path.read_text(encoding="utf-8", errors="ignore")
+            txt = path.read_text(encoding="utf-8", errors="ignore")
+            if clean_ru:
+                txt = _clean_russian_text(txt)
+            if txt:
+                yield txt
 
 
 def _extract_row_text(row: dict) -> str:
@@ -129,7 +190,7 @@ def _parse_hf_source_spec(spec: str):
     return parts[0].strip(), parts[1].strip(), max(1, int(parts[2]))
 
 
-def _iter_hf_texts(dataset_name, config_name, max_docs):
+def _iter_hf_texts(dataset_name, config_name, max_docs, clean_ru: bool = True):
     from datasets import load_dataset
 
     ds = (
@@ -142,19 +203,21 @@ def _iter_hf_texts(dataset_name, config_name, max_docs):
         if count >= max_docs:
             break
         txt = _extract_row_text(row)
+        if clean_ru and txt:
+            txt = _clean_russian_text(txt)
         if len(txt) >= 16:
             count += 1
             yield txt
 
 
-def _load_hf_sources(specs):
+def _load_hf_sources(specs, clean_ru: bool = True):
     collected = []
     for spec in specs:
         name, cfg, max_docs = _parse_hf_source_spec(spec)
         if not name:
             continue
         try:
-            docs = list(_iter_hf_texts(name, cfg, max_docs))
+            docs = list(_iter_hf_texts(name, cfg, max_docs, clean_ru=clean_ru))
             print(f"[data] loaded {len(docs):,} docs from {name}{(':' + cfg) if cfg else ''}", flush=True)
             collected.extend(docs)
         except Exception as exc:
@@ -215,7 +278,9 @@ def _run_distillation(teacher_name, out_jsonl, n_samples, seed):
     return written
 
 
-def _sample_russian(model, tok, prompt, max_new_tokens=64, temperature=0.8, device="cpu"):
+def _sample_russian(
+    model, tok, prompt, max_new_tokens=64, temperature=0.8, top_k=40, top_p=0.9, device="cpu"
+):
     import torch
     import torch.nn.functional as F
 
@@ -231,6 +296,20 @@ def _sample_russian(model, tok, prompt, max_new_tokens=64, temperature=0.8, devi
             res = model(input_ids=cur, past_key_values=past, use_cache=True)
             past = res.past_key_values
             logits = res.logits[:, -1, :].float() / max(0.1, temperature)
+            if top_k is not None and 0 < top_k < logits.shape[-1]:
+                kth = torch.topk(logits, top_k, dim=-1).values[..., -1, None]
+                logits = logits.masked_fill(logits < kth, float("-inf"))
+            if top_p is not None and 0.0 < top_p < 1.0:
+                sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
+                sorted_probs = F.softmax(sorted_logits, dim=-1)
+                cum_probs = torch.cumsum(sorted_probs, dim=-1)
+                remove = cum_probs > top_p
+                remove[..., 1:] = remove[..., :-1].clone()
+                remove[..., 0] = False
+                remove_mask = torch.zeros_like(logits, dtype=torch.bool).scatter(
+                    -1, sorted_indices, remove
+                )
+                logits = logits.masked_fill(remove_mask, float("-inf"))
             probs = F.softmax(logits, dim=-1)
             nxt = int(torch.multinomial(probs, num_samples=1).item())
             if nxt == tok.eos_token_id:
@@ -274,6 +353,7 @@ def main():
     parser.add_argument("--distill-teacher", default="", help="Optional teacher HF model (e.g. Qwen/Qwen2.5-1.5B-Instruct)")
     parser.add_argument("--distill-samples", type=int, default=0)
     parser.add_argument("--align-brain", action="store_true", help="Run V31.1 3-stage SocialCore alignment after pretraining")
+    parser.add_argument("--no-clean-ru", action="store_true", help="Disable Cyrillic cleanliness filtering of corpus lines")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -282,6 +362,7 @@ def main():
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    clean_ru = not args.no_clean_ru
 
     sources = list(args.corpus)
     if args.books_dir and args.books_dir.exists():
@@ -298,7 +379,7 @@ def main():
     hf_specs = list(args.hf_sources)
     if args.hf_dataset:
         hf_specs.append(f"{args.hf_dataset}:{args.hf_config}:{args.hf_max_docs}")
-    hf_docs = _load_hf_sources(hf_specs) if hf_specs else []
+    hf_docs = _load_hf_sources(hf_specs, clean_ru=clean_ru) if hf_specs else []
 
     # Stage A: Pure-Python byte-level BPE tokenizer.
     tok_path = args.out_dir / "mara_tokenizer.json"
@@ -307,7 +388,7 @@ def main():
         print(f"[tokenizer] resumed {tok_path} vocab={tok.vocab_size} merges={len(tok.merges)}", flush=True)
     else:
         t0 = time.time()
-        tok_texts = list(_iter_local_texts(sources))
+        tok_texts = list(_iter_local_texts(sources, clean_ru=clean_ru))
         if hf_docs:
             sample_hf = hf_docs[: min(4000, len(hf_docs))]
             tok_texts.extend(sample_hf)
@@ -322,12 +403,22 @@ def main():
 
     # Pre-tokenize and interleave all sources (dialogues + books + Wikipedia).
     print("[data] packing interleaved token stream...", flush=True)
-    all_docs = list(_iter_local_texts(sources)) + hf_docs
+    all_docs = list(_iter_local_texts(sources, clean_ru=clean_ru)) + hf_docs
     random.Random(args.seed).shuffle(all_docs)
+    has_dialogue = any("<|mara|>" in txt for txt in all_docs)
+    sample_prompt = (
+        "<|user|>Привет, как дела?<|eos|>\n<|mara|>"
+        if has_dialogue
+        else "В настоящее время "
+    )
     token_buf = []
     for txt in all_docs:
-        token_buf.extend(tok.encode(txt))
-        token_buf.append(tok.eos_token_id)
+        ids = tok.encode(txt, add_special_tokens=True)
+        if not ids:
+            continue
+        token_buf.extend(ids)
+        if ids[-1] != tok.eos_token_id:
+            token_buf.append(tok.eos_token_id)
     min_needed = args.seq_len + 2
     if len(token_buf) < min_needed:
         raise RuntimeError(f"not enough tokens ({len(token_buf)} < {min_needed}); provide larger corpus")
@@ -383,9 +474,7 @@ def main():
         for _ in range(args.grad_accum):
             starts = [rng.randint(0, max_start) for _ in range(args.batch_size)]
             xs = [token_buf[s : s + args.seq_len] for s in starts]
-            ys = [token_buf[s + 1 : s + args.seq_len + 1] for s in starts]
             x_t = torch.tensor(xs, dtype=torch.long, device=device)
-            y_t = torch.tensor(ys, dtype=torch.long, device=device)
             # Shift labels handled in forward(): pass full length with labels=x_t when using input_ids.
             if use_amp:
                 with torch.amp.autocast("cuda", dtype=torch.float16):
@@ -411,7 +500,9 @@ def main():
         if step == 1 or step % 50 == 0 or step == args.max_steps:
             elapsed = max(1e-3, time.time() - t_start)
             tps = tokens_seen / elapsed
-            sample = _sample_russian(model, tok, "Привет, ", max_new_tokens=32, device=device)
+            sample = _sample_russian(
+                model, tok, sample_prompt, max_new_tokens=32, device=device
+            ).replace("\n", " ")
             print(
                 f"step {step:05d}/{args.max_steps} | loss={step_loss:.4f} | lr={lr_now:.2e} | "
                 f"tok/s={tps:,.0f} | sample: «{sample[:80]}»",

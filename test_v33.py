@@ -4,7 +4,12 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from kaggle_train_mara_voice import _extract_row_text, _parse_hf_source_spec
+from kaggle_train_mara_voice import (
+    _clean_russian_text,
+    _extract_row_text,
+    _is_clean_russian_line,
+    _parse_hf_source_spec,
+)
 from mara import (
     D_PERCEPTION,
     ObservationInput,
@@ -38,6 +43,49 @@ class MultiSourceAndSleepTests(unittest.TestCase):
         self.assertIn("<|user|>Раз<|eos|>\n<|mara|>Два<|eos|>", _extract_row_text({"dialogue": ["Раз", "Два"]}))
         self.assertEqual(_extract_row_text({"translation": {"en": "Hi", "ru": "Привет из субтитров"}}), "Привет из субтитров")
         self.assertEqual(_extract_row_text({"text": "Длинный фрагмент классической русской прозы."}), "Длинный фрагмент классической русской прозы.")
+
+    def test_clean_russian_text_and_bos_packing(self):
+        # Clean Russian prose and dialogues pass intact.
+        dlg = "<|user|>Привет, как дела?<|eos|>\n<|mara|>Всё спокойно, спасибо.<|eos|>"
+        self.assertEqual(_clean_russian_text(dlg), dlg)
+        self.assertTrue(_is_clean_russian_line("В настоящее время это работает спокойно."))
+
+        # Noisy Wikipedia lines are filtered out while clean paragraphs remain.
+        noisy_lines = [
+            "łγГеіՊ'êτνїσθοοεαοऺ",
+            "FDCCA MIISTP№ 4",
+            "x+140, M, elask, Ma9, F",
+            "ρια ؗ χ τίτ ν ά подземные рождение",
+        ]
+        for line in noisy_lines:
+            self.assertFalse(_is_clean_russian_line(line), f"expected noisy: {line!r}")
+
+        mixed = "\n".join(
+            [
+                "В настоящее время мы проверяем логи.",
+                *noisy_lines,
+                "Теория помогает понять поведение системы.",
+            ]
+        )
+        cleaned = _clean_russian_text(mixed)
+        self.assertEqual(
+            cleaned,
+            "В настоящее время мы проверяем логи.\nТеория помогает понять поведение системы.",
+        )
+
+        # Broken half-dialogue (one side non-Russian garbage) is dropped entirely.
+        broken_dlg = "<|user|>FDCCA MIISTP№ 4<|eos|>\n<|mara|>Всё спокойно.<|eos|>"
+        self.assertEqual(_clean_russian_text(broken_dlg), "")
+
+        # Token packing with add_special_tokens=True includes <|bos|> and avoids double <|eos|>.
+        tok = MaraByteTokenizer.train_from_texts([dlg], vocab_size=320, min_freq=1)
+        ids = tok.encode(dlg, add_special_tokens=True)
+        self.assertEqual(ids[0], tok.bos_token_id)
+        self.assertEqual(ids[-1], tok.eos_token_id)
+        packed = list(ids)
+        if packed[-1] != tok.eos_token_id:
+            packed.append(tok.eos_token_id)
+        self.assertEqual(len(packed), len(ids))
 
     def test_sleep_replay_buffer_hygiene_eviction_and_persistence(self):
         buf = SleepReplayBuffer(capacity=2)
