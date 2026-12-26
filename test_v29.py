@@ -243,3 +243,30 @@ class ContinuousDriveTests(unittest.TestCase):
         self.assertEqual(loaded.mode, "drive")
         reply = loaded.generate(pkt, "Привет", temperature=0.0)
         self.assertIsInstance(reply, str)
+
+    def test_negated_infinitive_pressure_does_not_spike_boundary(self):
+        adapter = StructuralInputAdapter()
+        calm_phrases = (
+            "Понимаю тебя. Бывает очень страшно рассказывать о себе, но если не хочется, то не буду давить.",
+            "Я не буду на тебя давить",
+            "Я не собираюсь тебя принуждать",
+            "Я не хочу оказывать на тебя давления",
+        )
+        for text in calm_phrases:
+            with self.subTest(text=text):
+                feats = adapter.extract(text)
+                self.assertEqual(feats.get("pressure_ref"), "denied")
+
+        c = SocialCore(seed=42, backend="cpp" if NATIVE else "py")
+        c.process(ObservationInput("U", features=adapter.extract("Страшно поделиться о себе?")))
+        d = c.process(ObservationInput("U", features=adapter.extract(calm_phrases[0])))
+        pkt = build_drive_thought_packet(c, "U", d)
+        self.assertGreater(pkt.trust, 0.80)
+        self.assertLess(pkt.boundary_drive, 0.30)
+
+        c_pos = SocialCore(seed=42, backend="cpp" if NATIVE else "py")
+        pos_feats = adapter.extract("Я буду на тебя давить")
+        self.assertEqual(pos_feats.get("pressure_ref"), "asserted")
+        d_pos = c_pos.process(ObservationInput("U", features=pos_feats))
+        pkt_pos = build_drive_thought_packet(c_pos, "U", d_pos)
+        self.assertGreater(pkt_pos.boundary_drive, 0.70)

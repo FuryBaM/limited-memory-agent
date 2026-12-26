@@ -11,7 +11,12 @@ import json
 from pathlib import Path
 import random
 
-from mara import ObservationInput, SocialCore, SpeechPlan
+from mara import (
+    ObservationInput,
+    SocialCore,
+    SpeechPlan,
+    perception_to_features,
+)
 from mara.adapter import StructuralInputAdapter
 from mara.thought import (
     build_brain_thought_packet,
@@ -19,6 +24,8 @@ from mara.thought import (
     build_thought_packet,
 )
 from mara.thought_dataset import (
+    PERCEPTION_DATASET,
+    PERCEPTION_EVAL_SET,
     UNSEEN_EVAL_SCENARIOS,
     generate_dataset,
     generate_preference_dataset,
@@ -146,6 +153,8 @@ def main():
     parser.add_argument("--pref-beta", type=float, default=2.0)
     parser.add_argument("--pref-gamma", type=float, default=0.5)
     parser.add_argument("--pref-sft-weight", type=float, default=0.25)
+    parser.add_argument("--perception-epochs", type=int, default=25)
+    parser.add_argument("--perception-lr", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -177,6 +186,7 @@ def main():
         flush=True,
     )
 
+    use_perception = args.mode == "drive" and args.perception_epochs > 0
     bridge = ThoughtBridge(
         args.model,
         mode=args.mode,
@@ -184,12 +194,14 @@ def main():
         lora_r=args.lora_r,
         lora_alpha=args.lora_alpha,
         lora_dropout=args.lora_dropout,
+        use_perception=use_perception,
         dtype=args.dtype,
     )
     n_train = sum(p.numel() for p in bridge.trainable_parameters())
     print(
         f"[thought_bridge] device={bridge.device} model_dtype={bridge.model_dtype} "
         f"emb_std={bridge.emb_std:.4f} chat_template={bridge._uses_chat_template()} "
+        f"wernicke={use_perception} "
         f"trainable_params={n_train:,} lora_layers={len(bridge.lora_modules)} "
         f"lr_brain={args.lr:.1e} lr_lora={args.lora_lr:.1e} grad_accum={args.grad_accum}",
         flush=True,
@@ -362,6 +374,82 @@ def main():
             flush=True,
         )
 
+    if bridge.perception_head is not None and args.perception_epochs > 0:
+        print("\n=== Stage 3: Wernicke PerceptionHead training ===", flush=True)
+        tr_texts = [t for t, _ in PERCEPTION_DATASET]
+        tr_tgts = torch.tensor([y for _, y in PERCEPTION_DATASET], dtype=torch.float32)
+        ev_texts = [t for t, _ in PERCEPTION_EVAL_SET]
+        ev_tgts = torch.tensor([y for _, y in PERCEPTION_EVAL_SET], dtype=torch.float32)
+
+        def _extract_batched(texts, bs=16):
+            chunks = []
+            for i in range(0, len(texts), bs):
+                chunks.append(bridge.extract_user_hidden(texts[i : i + bs]).detach().cpu())
+            return torch.cat(chunks, dim=0)
+
+        h_train = _extract_batched(tr_texts)
+        h_eval = _extract_batched(ev_texts)
+        print(
+            f"[wernicke] cached hidden states: train={tuple(h_train.shape)} eval={tuple(h_eval.shape)}",
+            flush=True,
+        )
+        w_opt = torch.optim.AdamW(
+            bridge.perception_head.parameters(), lr=args.perception_lr, weight_decay=0.02
+        )
+        w_rng = random.Random(args.seed + 31)
+        best_w = float("inf")
+        best_w_ep = 0
+        best_w_state = None
+        idx_list = list(range(len(tr_texts)))
+        for ep in range(1, args.perception_epochs + 1):
+            bridge.perception_head.train()
+            w_rng.shuffle(idx_list)
+            tr_l = []
+            for i in range(0, len(idx_list), 16):
+                b_idx = idx_list[i : i + 16]
+                w_opt.zero_grad(set_to_none=True)
+                loss, _ = bridge.forward_perception_loss(h_train[b_idx], tr_tgts[b_idx])
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(bridge.perception_head.parameters(), 1.0)
+                w_opt.step()
+                tr_l.append(float(loss.item()))
+            bridge.perception_head.eval()
+            with torch.no_grad():
+                ev_loss, ev_logits = bridge.forward_perception_loss(h_eval, ev_tgts)
+                ev_l = float(ev_loss.item())
+                ev_probs = torch.sigmoid(ev_logits).cpu()
+                ev_bin = (ev_probs >= 0.5).float()
+                tgt_bin = (ev_tgts >= 0.5).float()
+                ev_acc = float((ev_bin == tgt_bin).float().mean().item())
+            marker = ""
+            if ev_l < best_w:
+                best_w = ev_l
+                best_w_ep = ep
+                best_w_state = bridge._adapter_state()
+                bridge.save(args.out_dir)
+                marker = " [*best-wernicke]"
+            if ep == 1 or ep % 5 == 0 or marker:
+                print(
+                    f"wernicke {ep:02d}/{args.perception_epochs} | train_loss={sum(tr_l)/len(tr_l):.4f} | "
+                    f"eval_loss={ev_l:.4f} | bit_acc={ev_acc:.3f}{marker}",
+                    flush=True,
+                )
+        if best_w_state is not None:
+            bridge.load_adapter_state(best_w_state)
+        print(
+            f"[wernicke] restored best epoch={best_w_ep} (eval_loss={best_w:.4f}) -> {args.out_dir}",
+            flush=True,
+        )
+        print("\n=== Wernicke held-out perception eval ===", flush=True)
+        for text, tgt in PERCEPTION_EVAL_SET:
+            pt = bridge.perceive(text)
+            print(
+                f"  [c={pt.coercion:.2f} p={pt.pressure:.2f} x={pt.contradiction:.2f} "
+                f"w={pt.warmth:.2f} f={pt.friction:.2f} s={pt.surprise:.2f}] "
+                f"(tgt={tuple(round(v, 1) for v in tgt)}) «{text}»",
+                flush=True,
+            )
+
     adapter = StructuralInputAdapter()
 
     def _run_probe(label, items):
@@ -371,19 +459,26 @@ def main():
             probe_core.field.energy = energy
             band = "low" if energy < 0.30 else "high" if energy > 0.70 else "mid"
             d = None
+            pt = None
             if text:
-                d = probe_core.process(ObservationInput("Probe", features=adapter.extract(text)))
+                if bridge.perception_head is not None and args.mode == "drive":
+                    pt = bridge.perceive(text)
+                    feats = perception_to_features(pt, text)
+                else:
+                    feats = adapter.extract(text)
+                d = probe_core.process(ObservationInput("Probe", features=feats))
                 probe_core.field.energy = energy
             if args.mode == "drive":
                 packet = build_drive_thought_packet(
                     probe_core, "Probe", d, initiative=(action == "initiate")
                 )
                 reply = bridge.generate(packet, text, temperature=0.5)
+                heard = f" hear(c={pt.coercion:.2f} w={pt.warmth:.2f} f={pt.friction:.2f})" if pt else ""
                 print(
                     f"  [e={packet.energy:.2f} trust={packet.trust:.2f} "
                     f"bnd={packet.boundary_drive:.2f} appr={packet.approach_drive:+.2f} | "
                     f"brain={sum(packet.token_mask)}/9 | think={packet.n_think_steps} | "
-                    f"max={packet.max_tokens}] «{text}» -> {reply}",
+                    f"max={packet.max_tokens}]{heard} «{text}» -> {reply}",
                     flush=True,
                 )
             elif args.mode == "stream":

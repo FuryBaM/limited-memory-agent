@@ -426,6 +426,17 @@ def _drive_state_token(core, sid, decision=None, *, initiative=False):
     if any(str(n) == "contradiction=1" for n in reason_nodes):
         contradiction_level = max(contradiction_level, 1.0)
 
+    p_scores = getattr(core.field, "perception_scores", None)
+    p_warmth = 0.0
+    p_friction = 0.0
+    if isinstance(p_scores, dict):
+        coercion_level = max(coercion_level, _clamp(p_scores.get("p_coercion", 0.0), 0.0, 1.0))
+        pressure_level = max(pressure_level, _clamp(p_scores.get("p_pressure", 0.0), 0.0, 1.0))
+        contradiction_level = max(contradiction_level, _clamp(p_scores.get("p_contradiction", 0.0), 0.0, 1.0))
+        surprise_level = max(surprise_level, _clamp(p_scores.get("p_surprise", 0.0), 0.0, 1.0))
+        p_warmth = _clamp(p_scores.get("p_warmth", 0.0), 0.0, 1.0)
+        p_friction = _clamp(p_scores.get("p_friction", 0.0), 0.0, 1.0)
+
     stress_level = math.tanh(float(core.self_regulation.streak) / 4.0)
     boundary_drive = _clamp(
         max(last_risk, harm, 1.0 - trust, 0.85 * coercion_level, 0.70 * pressure_level),
@@ -433,7 +444,8 @@ def _drive_state_token(core, sid, decision=None, *, initiative=False):
         1.0,
     )
     approach_drive = _clamp(
-        (benefit - harm) + 0.6 * (trust - 0.5) - 0.8 * last_risk - 0.5 * coercion_level,
+        (benefit - harm) + 0.6 * (trust - 0.5) - 0.8 * last_risk - 0.5 * coercion_level
+        + 0.25 * p_warmth - 0.35 * p_friction,
         -1.0,
         1.0,
     )
@@ -484,11 +496,19 @@ def _drive_state_token(core, sid, decision=None, *, initiative=False):
         synaptic_ratio,
     ]
     tok_vec = core.field.token_vector
-    gist = (
-        _fold_norm(tok_vec.data, 16)
-        if (tok_vec is not None and any(tok_vec.data))
-        else [0.0] * 16
-    )
+    p_vec = getattr(core.field, "perception_vec", None)
+    has_tok = tok_vec is not None and any(tok_vec.data)
+    has_p = p_vec is not None and any(p_vec)
+    if has_p and has_tok:
+        pf = _fold_norm(p_vec, 16)
+        tf = _fold_norm(tok_vec.data, 16)
+        gist = _fold_norm([0.65 * a + 0.35 * b for a, b in zip(pf, tf)], 16)
+    elif has_p:
+        gist = _fold_norm(p_vec, 16)
+    elif has_tok:
+        gist = _fold_norm(tok_vec.data, 16)
+    else:
+        gist = [0.0] * 16
     summary = {
         "energy": energy,
         "trust": trust,

@@ -12,6 +12,12 @@ from .core import SocialCore
 from .broca import render
 from .frames import BrocaFrames
 from .report import render_self_report
+from .perception import (
+    D_PERCEPTION,
+    PERCEPTION_LABELS,
+    PerceivedThought,
+    perception_to_features,
+)
 from .thought import (
     BRAIN_TYPE_POLICY,
     BRAIN_TYPE_STATE,

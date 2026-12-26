@@ -76,6 +76,8 @@ class PlasticField:
         self.delta_reason = 'neutral'
         self.token_cosine = 0.
         self.token_vector = None
+        self.perception_vec = None
+        self.perception_scores = None
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
 
@@ -98,6 +100,15 @@ class PlasticField:
         self._prototype = layer.backend.tensor((1,layer.d_out))
         self._prototype.data[layer.d_core] = 1.
 
+    def receive_perception(self, vec, scores=None):
+        if vec is not None:
+            vals = tuple(float(x) for x in vec)
+            norm = sum(x * x for x in vals) ** 0.5
+            self.perception_vec = tuple(x / norm for x in vals) if norm >= 1e-8 else (0.,) * len(vals)
+        else:
+            self.perception_vec = None
+        self.perception_scores = dict(scores) if isinstance(scores, dict) else None
+
     def receive_tokens(self,layer,tokens):
         self.token_cosine = 0.
         self.token_vector = None
@@ -118,6 +129,8 @@ class PlasticField:
         self.delta_reason = 'neutral'
         self.assoc_score = 0.
         self.assoc_band = 'neutral'
+        self.perception_vec = None
+        self.perception_scores = None
         self._zones['active'].store.tick(.995 ** (1 + plasticity))
 
     @staticmethod

@@ -1,4 +1,4 @@
-"""PyTorch Mind-to-Speech bridges for Mara V27 (soft-prompt), V28 (brain stream) and V29 (continuous drive + SimPO).
+"""PyTorch Mind-to-Speech bridges for Mara V27–V30 (soft-prompt, brain stream, continuous drive, Wernicke perception).
 
 This module is intentionally NOT imported by mara/__init__.py so the core stays
 zero-dependency. Import it only when training or running with a pretrained LM.
@@ -8,6 +8,12 @@ import math
 from pathlib import Path
 
 from .contracts import ObservationInput
+from .perception import (
+    D_PERCEPTION,
+    PERCEPTION_LABELS,
+    PerceivedThought,
+    perception_to_features,
+)
 from .thought import (
     D_BRAIN_TOKEN,
     D_THOUGHT,
@@ -193,6 +199,40 @@ def _make_brain_stream_classes():
     return BrainSignalEncoder, LatentThinker
 
 
+def _make_perception_class():
+    torch, nn, F = _require_torch()
+
+    class PerceptionHead(nn.Module):
+        def __init__(
+            self,
+            hidden_size,
+            d_sem=D_PERCEPTION,
+            n_labels=len(PERCEPTION_LABELS),
+            dropout=0.1,
+        ):
+            super().__init__()
+            self.hidden_size = hidden_size
+            self.d_sem = d_sem
+            self.n_labels = n_labels
+            self.norm = nn.LayerNorm(hidden_size)
+            self.encoder = nn.Sequential(
+                nn.Linear(hidden_size, 256),
+                nn.GELU(),
+                nn.LayerNorm(256),
+                nn.Dropout(dropout),
+            )
+            self.sem_head = nn.Linear(256, d_sem)
+            self.cls_head = nn.Linear(256 + d_sem, n_labels)
+
+        def forward(self, h_user):
+            h = self.encoder(self.norm(h_user))
+            sem = F.normalize(self.sem_head(h), p=2, dim=-1)
+            logits = self.cls_head(torch.cat([h, sem], dim=-1))
+            return logits, sem
+
+    return PerceptionHead
+
+
 def inject_lora(
     model,
     r=8,
@@ -240,6 +280,7 @@ class ThoughtBridge:
         d_thought=D_THOUGHT,
         d_brain=D_BRAIN_TOKEN,
         max_brain_tokens=MAX_BRAIN_TOKENS,
+        use_perception=False,
         dtype="auto",
         emb_std=None,
         device=None,
@@ -321,6 +362,12 @@ class ThoughtBridge:
             self.thinker = LatentThinker(hidden_size, out_scale=self.emb_std)
             self.brain_encoder.to(self.device)
             self.thinker.to(self.device)
+        self.use_perception = bool(use_perception)
+        if self.use_perception:
+            PerceptionHead = _make_perception_class()
+            self.perception_head = PerceptionHead(hidden_size).to(self.device)
+        else:
+            self.perception_head = None
         # .to(device) without dtype preserves fp16 base + fp32 LoRA parameters.
         self.model.to(self.device)
 
@@ -379,6 +426,8 @@ class ThoughtBridge:
             params.extend(self.brain_encoder.parameters())
         if self.thinker is not None:
             params.extend(self.thinker.parameters())
+        if self.perception_head is not None:
+            params.extend(self.perception_head.parameters())
         params.extend(p for p in self.model.parameters() if p.requires_grad)
         return params
 
@@ -389,6 +438,8 @@ class ThoughtBridge:
             self.brain_encoder.train(mode)
         if self.thinker is not None:
             self.thinker.train(mode)
+        if self.perception_head is not None:
+            self.perception_head.train(mode)
         self.model.train(mode)
 
     def _adapter_state(self):
@@ -401,6 +452,9 @@ class ThoughtBridge:
                 tensors[f"brain_encoder.{k}"] = v.detach().cpu().clone().contiguous()
             for k, v in self.thinker.state_dict().items():
                 tensors[f"thinker.{k}"] = v.detach().cpu().clone().contiguous()
+        if self.perception_head is not None:
+            for k, v in self.perception_head.state_dict().items():
+                tensors[f"perception.{k}"] = v.detach().cpu().clone().contiguous()
         for name, param in self.model.named_parameters():
             if param.requires_grad and ("lora_A" in name or "lora_B" in name):
                 tensors[f"lora.{name}"] = param.detach().cpu().clone().contiguous()
@@ -428,12 +482,99 @@ class ThoughtBridge:
                 if k.startswith("thinker.")
             }
             self.thinker.load_state_dict(th_sd)
+        if self.perception_head is not None:
+            p_sd = {
+                k[len("perception.") :]: v
+                for k, v in tensors.items()
+                if k.startswith("perception.")
+            }
+            if p_sd:
+                self.perception_head.load_state_dict(p_sd)
         named = dict(self.model.named_parameters())
         for k, v in tensors.items():
             if k.startswith("lora."):
                 pname = k[len("lora.") :]
                 if pname in named:
                     named[pname].data.copy_(v.to(named[pname].device, dtype=named[pname].dtype))
+
+    def extract_user_hidden(self, user_texts, histories=None):
+        """Run one frozen LM forward pass (Wernicke) and return masked mean-pooled hidden [B, H]."""
+        torch, _, _ = _require_torch()
+        self.model.eval()
+        texts = list(user_texts)
+        if histories is None:
+            histories = [() for _ in texts]
+        seqs = [
+            self.tokenizer.encode(self._format_input_text(u, h), add_special_tokens=False) or [self.tokenizer.pad_token_id]
+            for u, h in zip(texts, histories, strict=True)
+        ]
+        bsz = len(seqs)
+        max_len = max(1, max(len(s) for s in seqs))
+        pad_id = self.tokenizer.pad_token_id
+        input_ids = torch.full((bsz, max_len), pad_id, dtype=torch.long, device=self.device)
+        mask = torch.zeros((bsz, max_len), dtype=torch.long, device=self.device)
+        for i, s in enumerate(seqs):
+            input_ids[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
+            mask[i, : len(s)] = 1
+        with torch.no_grad():
+            embeds = self.model.get_input_embeddings()(input_ids)
+            out = self.model(
+                inputs_embeds=embeds,
+                attention_mask=mask,
+                output_hidden_states=True,
+                use_cache=False,
+            )
+            h = out.hidden_states[-1].float()
+            mf = mask.unsqueeze(-1).float()
+            pooled = (h * mf).sum(dim=1) / mf.sum(dim=1).clamp(min=1.0)
+        return pooled
+
+    def forward_perception_loss(self, h_user, targets):
+        """Train Wernicke PerceptionHead with BCE + light semantic similarity alignment."""
+        torch, _, F = _require_torch()
+        if self.perception_head is None:
+            raise RuntimeError("forward_perception_loss requires use_perception=True")
+        h_t = (
+            h_user.to(self.device, dtype=torch.float32)
+            if torch.is_tensor(h_user)
+            else torch.tensor(h_user, dtype=torch.float32, device=self.device)
+        )
+        y_t = (
+            targets.to(self.device, dtype=torch.float32)
+            if torch.is_tensor(targets)
+            else torch.tensor(targets, dtype=torch.float32, device=self.device)
+        )
+        logits, sem = self.perception_head(h_t)
+        bce = F.binary_cross_entropy_with_logits(logits, y_t)
+        align = logits.new_tensor(0.0)
+        if sem.shape[0] >= 2:
+            # Align semantic cosine similarity with perceptual label similarity.
+            sem_sim = sem @ sem.transpose(0, 1)
+            y_norm = F.normalize(y_t + 1e-4, p=2, dim=-1)
+            tgt_sim = (y_norm @ y_norm.transpose(0, 1)).clamp(0.0, 1.0)
+            align = F.mse_loss(sem_sim, tgt_sim)
+        return bce + 0.05 * align, logits
+
+    def perceive(self, user_text: str, *, history=()) -> PerceivedThought:
+        """Perceive interlocutor's utterance as continuous neural signals + 32D semantic vector."""
+        torch, _, _ = _require_torch()
+        if self.perception_head is None:
+            raise RuntimeError("perceive requires use_perception=True")
+        self.perception_head.eval()
+        with torch.no_grad():
+            h = self.extract_user_hidden([user_text], [history])
+            logits, sem = self.perception_head(h)
+            probs = torch.sigmoid(logits[0]).detach().cpu().tolist()
+            vec = sem[0].detach().cpu().tolist()
+        return PerceivedThought(
+            coercion=probs[0],
+            pressure=probs[1],
+            contradiction=probs[2],
+            warmth=probs[3],
+            friction=probs[4],
+            surprise=probs[5],
+            semantic_vec=tuple(float(x) for x in vec),
+        )
 
     def forward_loss(self, z_thought, user_texts, target_replies):
         torch, _, _ = _require_torch()
@@ -743,13 +884,22 @@ class ThoughtBridge:
             text = self.tokenizer.decode(generated, skip_special_tokens=True)
             return _trim_incomplete_tail(text, hit_limit)
 
-    def respond_turn(self, core, sid: str, user_text: str, adapter, *, history=()):
-        """Run one synchronous SocialCore turn; call LLM ONLY when speech gate opens."""
-        obs = ObservationInput(sid, features=adapter.extract(user_text))
+    def respond_turn(self, core, sid: str, user_text: str, adapter=None, *, history=()):
+        """Run one synchronous SocialCore turn; call Broca generation ONLY when speech gate opens."""
+        mode = getattr(self, "mode", "legacy")
+        if getattr(self, "perception_head", None) is not None and mode == "drive":
+            perceived = self.perceive(user_text, history=history)
+            features = perception_to_features(
+                perceived, user_text, prev_vec=getattr(core.field, "perception_vec", None)
+            )
+        else:
+            if adapter is None:
+                raise ValueError("adapter is required when perception_head is disabled")
+            features = adapter.extract(user_text)
+        obs = ObservationInput(sid, features=features)
         decision = core.process(obs)
         if not decision.allow_speech:
             return decision, ""
-        mode = getattr(self, "mode", "legacy")
         if mode == "drive":
             packet = build_drive_thought_packet(core, sid, decision)
             text = self.generate(packet, user_text, history=history)
@@ -787,10 +937,13 @@ class ThoughtBridge:
                 "lora_modules": self.lora_modules,
             }
         else:
-            ver = 29 if self.mode == "drive" else 28
+            has_perc = self.perception_head is not None
+            ver = 30 if has_perc else (29 if self.mode == "drive" else 28)
             meta = {
                 "version": ver,
                 "mode": self.mode,
+                "use_perception": has_perc,
+                "d_perception": D_PERCEPTION if has_perc else 0,
                 "base_model": self.model_name,
                 "d_thought": self.d_thought,
                 "d_brain": self.d_brain,
@@ -816,10 +969,16 @@ class ThoughtBridge:
         ver = meta.get("version")
         if ver == 27:
             mode = "legacy"
+            use_perception = False
         elif ver == 28:
             mode = meta.get("mode", "stream")
+            use_perception = False
         elif ver == 29:
             mode = meta.get("mode", "drive")
+            use_perception = False
+        elif ver == 30:
+            mode = meta.get("mode", "drive")
+            use_perception = bool(meta.get("use_perception", True))
         else:
             raise ValueError("unsupported ThoughtBridge version")
         bridge = cls(
@@ -832,6 +991,7 @@ class ThoughtBridge:
             d_thought=meta.get("d_thought", D_THOUGHT),
             d_brain=meta.get("d_brain", D_BRAIN_TOKEN),
             max_brain_tokens=meta.get("max_brain_tokens", MAX_BRAIN_TOKENS),
+            use_perception=use_perception,
             dtype=dtype,
             emb_std=meta.get("emb_std"),
             device=device,

@@ -290,11 +290,19 @@ class SocialCore:
             s = m.speakers[sid] = Speaker()
         if obs.channel != 'feedback':
             facts = obs.features
+            if isinstance(facts, dict) and facts.get('neural_perception') is True:
+                p_scores = {
+                    k: float(facts.get(k, 0.0))
+                    for k in ('p_coercion', 'p_pressure', 'p_contradiction', 'p_warmth', 'p_friction', 'p_surprise')
+                }
+                self.field.receive_perception(facts.get('perception_vec'), p_scores)
             if signal is not None:
-                facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens', 'language')}
+                facts = {k:v for k,v in facts.items() if k not in AXES and k not in ('domain', 'tokens', 'language', 'perception_vec')}
                 if not facts:
                     facts = {k:obs.features[k] for k in AXES}
                 self.field.energy = min(1., self.energy + self.field.regen)
+            elif isinstance(facts, dict) and 'perception_vec' in facts:
+                facts = {k: v for k, v in facts.items() if k != 'perception_vec'}
             nodes = m.project(sid, contextual_features(facts))
         # One outstanding action per speaker. Any new turn supersedes it.
         s.pending = None

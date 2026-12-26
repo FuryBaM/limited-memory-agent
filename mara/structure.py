@@ -26,11 +26,24 @@ _THIRD = {'он', 'она', 'они', 'его', 'ее', 'их', 'ему', 'ей'
 
 def _negated(words, index):
     # Skip only modifiers adjacent to the predicate, never another verb.
+    orig = index
     modifiers = {'вовсе', 'совсем', 'никогда', 'больше', 'никакого', 'всякого',
                  'лишнего', 'твой', 'твоя', 'ваш', 'ваша', 'мой', 'моя'}
     while index and words[index-1] in modifiers:
         index -= 1
-    return index > 0 and words[index-1] in {'не', 'без'}
+    if index > 0 and words[index-1] in {'не', 'без'}:
+        return True
+    # Negated governing predicate before an infinitive complement ("не буду на тебя давить").
+    if words[orig].endswith(('ть', 'ться', 'ти', 'чь')):
+        stops = {'и', 'а', 'но', 'или', 'что', 'чтобы', 'если', 'то'}
+        start = max(0, orig - 4)
+        for j in range(orig - 1, start - 1, -1):
+            w = words[j]
+            if w in stops:
+                break
+            if w in {'не', 'без'} and j < orig - 1:
+                return True
+    return False
 
 
 def _hierarchy(words):
