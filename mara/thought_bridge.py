@@ -349,7 +349,6 @@ class ThoughtBridge:
         if dtype not in ("auto", "fp16", "bf16", "fp32"):
             raise ValueError(f"unsupported dtype: {dtype}")
         torch, _, _ = _require_torch()
-        from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.model_name = model_name
         self.mode = mode
@@ -368,25 +367,44 @@ class ThoughtBridge:
         self.device = torch.device(
             device if device is not None else ("cuda" if torch.cuda.is_available() else "cpu")
         )
-        self.tokenizer = tokenizer or AutoTokenizer.from_pretrained(model_name)
-        if self.tokenizer.pad_token_id is None:
-            self.tokenizer.pad_token = self.tokenizer.eos_token
-        if model is not None:
-            self.model = model
+        self.is_native_voice = False
+        self.voice_base_dir = None
+
+        if dtype == "fp32":
+            load_dtype = torch.float32
+        elif dtype == "fp16":
+            load_dtype = torch.float16
+        elif dtype == "bf16":
+            load_dtype = torch.bfloat16
         else:
-            if dtype == "fp32":
-                load_dtype = torch.float32
-            elif dtype == "fp16":
-                load_dtype = torch.float16
-            elif dtype == "bf16":
-                load_dtype = torch.bfloat16
+            load_dtype = (
+                torch.float16
+                if (self.device.type == "cuda" and self.mode in ("stream", "drive"))
+                else torch.float32
+            )
+
+        local_dir = Path(str(model_name))
+        if model is None and local_dir.is_dir() and (local_dir / "mara_voice_config.json").is_file():
+            # Native MaraVoiceLM path: ZERO transformers import required!
+            from .voice_lm import load_mara_voice_lm
+            from .voice_tokenizer import MaraByteTokenizer
+
+            self.tokenizer = tokenizer or MaraByteTokenizer.load(local_dir / "mara_tokenizer.json")
+            self.model = load_mara_voice_lm(local_dir, device="cpu", dtype=load_dtype)
+            self.is_native_voice = True
+            self.voice_base_dir = str(local_dir)
+        else:
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+
+            self.tokenizer = tokenizer or AutoTokenizer.from_pretrained(model_name)
+            if self.tokenizer.pad_token_id is None:
+                self.tokenizer.pad_token = self.tokenizer.eos_token
+            if model is not None:
+                self.model = model
+                if getattr(model, "is_mara_voice", False):
+                    self.is_native_voice = True
             else:
-                load_dtype = (
-                    torch.float16
-                    if (self.device.type == "cuda" and self.mode in ("stream", "drive"))
-                    else torch.float32
-                )
-            self.model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=load_dtype)
+                self.model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=load_dtype)
         self.model_dtype = next(self.model.parameters()).dtype
         # Measure real input-embedding std BEFORE moving/modifying, so brain tokens match LM scale.
         if emb_std is not None and math.isfinite(float(emb_std)):
@@ -1066,7 +1084,8 @@ class ThoughtBridge:
         else:
             has_perc = self.perception_head is not None
             has_assoc = getattr(self, "use_assoc", False)
-            ver = 31 if has_assoc else (30 if has_perc else (29 if self.mode == "drive" else 28))
+            is_native = getattr(self, "is_native_voice", False)
+            ver = 32 if is_native else (31 if has_assoc else (30 if has_perc else (29 if self.mode == "drive" else 28)))
             meta = {
                 "version": ver,
                 "mode": self.mode,
@@ -1075,7 +1094,7 @@ class ThoughtBridge:
                 "use_steering": self.steering is not None,
                 "n_steer_layers": self.n_steer_layers,
                 "d_perception": D_PERCEPTION if has_perc else 0,
-                "base_model": self.model_name,
+                "base_model": "mara-voice" if is_native else self.model_name,
                 "d_thought": self.d_thought,
                 "d_brain": self.d_brain,
                 "max_brain_tokens": self.max_brain_tokens,
@@ -1085,6 +1104,15 @@ class ThoughtBridge:
                 "lora_dropout": self.lora_dropout,
                 "lora_modules": self.lora_modules,
             }
+            if is_native:
+                if self.voice_base_dir:
+                    meta["voice_base"] = self.voice_base_dir
+                else:
+                    vb = out_dir / "voice_base"
+                    self.model.save_pretrained(vb)
+                    meta["voice_base"] = str(vb)
+                if hasattr(self.tokenizer, "save"):
+                    self.tokenizer.save(out_dir / "mara_tokenizer.json")
         (out_dir / "thought_bridge.json").write_text(
             json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"
         )
@@ -1101,6 +1129,7 @@ class ThoughtBridge:
         use_assoc = False
         use_steering = bool(meta.get("use_steering", False))
         n_steer_layers = int(meta.get("n_steer_layers", 8))
+        model_name = meta["base_model"]
         if ver == 27:
             mode = "legacy"
             use_perception = False
@@ -1117,10 +1146,23 @@ class ThoughtBridge:
             mode = meta.get("mode", "drive")
             use_perception = bool(meta.get("use_perception", True))
             use_assoc = bool(meta.get("use_assoc", True))
+        elif ver == 32:
+            mode = meta.get("mode", "drive")
+            use_perception = bool(meta.get("use_perception", True))
+            use_assoc = bool(meta.get("use_assoc", True))
+            vb_local = out_dir / "voice_base"
+            if vb_local.is_dir():
+                model_name = str(vb_local)
+            elif meta.get("voice_base"):
+                model_name = str(meta["voice_base"])
+            if tokenizer is None and (out_dir / "mara_tokenizer.json").is_file():
+                from .voice_tokenizer import MaraByteTokenizer
+
+                tokenizer = MaraByteTokenizer.load(out_dir / "mara_tokenizer.json")
         else:
             raise ValueError("unsupported ThoughtBridge version")
         bridge = cls(
-            model_name=meta["base_model"],
+            model_name=model_name,
             mode=mode,
             n_prefix=meta.get("n_prefix", 8),
             lora_r=meta["lora_r"],
