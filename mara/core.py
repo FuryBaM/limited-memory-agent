@@ -12,7 +12,7 @@ from .tensor_backend import Backend
 from .synaptic import SynapticTokenLayer
 from .memory import DualMemory, Speaker, SPEECH_RESERVE
 from .frames import BrocaFrames, SLOT
-from . import legacy, snapshot, idle, broca
+from . import legacy, snapshot, idle, broca, thought
 from .tactics import SpeakerTactics
 from .signals import AXES, ChannelState, read_signal
 from .outcome import Baseline
@@ -124,6 +124,12 @@ class SocialCore:
     def build_self_report(self) -> SelfReport:
         return replace(self.field.report(), dominant_habit=self.habits.dominant(), plastic_limit=self.scale.plastic_cap, assoc_capacity=self.lexicon.capacity, assoc_count=len(self.lexicon),
                        negative_tokens=self.lexicon.top(-1), positive_tokens=self.lexicon.top(1))
+
+    def thought_vector(self, sid, plan):
+        return thought.build_thought_vector(self, sid, plan)
+
+    def thought_packet(self, sid, plan):
+        return thought.build_thought_packet(self, sid, plan)
 
     def save(self, path):
         if str(path).endswith('.safetensors'):

@@ -175,11 +175,15 @@ def show_synapses(layer, words):
         print('[стенд] /синапсы [два известных токена]')
 
 
-def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None):
+def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None, thought_bridge=None):
     buffer = bytearray()
     path = Path(state) if state else None
     core = core or (SocialCore.load(path) if path and path.exists() else SocialCore())
     adapter = adapter if adapter is not None else StructuralInputAdapter()
+    bridge = None
+    if thought_bridge is not None:
+        from mara.thought_bridge import ThoughtBridge
+        bridge = ThoughtBridge.load(thought_bridge)
     sid = 'A'
     print('/кто ID   /сеанс   /опыт   /слова   /синапсы   /речь   /я   /люди   /язык   /тишина [n]   /исход benefit harm   /сохранить   /выход')
     try:
@@ -280,7 +284,10 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
                 print('[стенд] Неизвестная команда')
                 continue
             else:
-                v, text = respond(core, ObservationInput(sid, features=adapter.extract(cmd)))
+                if bridge is not None:
+                    v, text = bridge.respond_turn(core, sid, cmd, adapter)
+                else:
+                    v, text = respond(core, ObservationInput(sid, features=adapter.extract(cmd)))
             brain = core.field.diagnostics()
             delta = '-' if brain['prev_delta'] is None else f'{brain["prev_delta"]:+.2f}'
             print(f'[стенд] {sid} trust={v.trust_level:.3f} mode={v.mode} intent={v.intent} '
@@ -315,6 +322,7 @@ if __name__=='__main__':
     parser.add_argument('--import-tensors', type=Path)
     parser.add_argument('--export-broca', type=Path, help='Экспортировать отдельный речевой адаптер Broca (LoRA)')
     parser.add_argument('--attach-broca', type=Path, help='Пристыковать отдельный речевой адаптер Broca (LoRA)')
+    parser.add_argument('--thought-bridge', type=Path, help='Путь к папке ThoughtBridge (V27, требует torch/transformers)')
     parser.add_argument('--scale', help='plastic=4096,self_reg=256,synaptic_v=2048,d_core=64,d_plast=16,tactics=128,broca=1024,broca_ctx=4096')
     args = parser.parse_args()
     if not 0 <= args.idle_sec < float('inf'):
@@ -358,7 +366,7 @@ if __name__=='__main__':
         elif args.grow is not None:
             grow_session(args.state,args.grow,args.seed,core)
         elif args.chat:
-            chat(args.state,idle_sec=args.idle_sec,core=core)
+            chat(args.state,idle_sec=args.idle_sec,core=core,thought_bridge=args.thought_bridge)
         elif args.state and (args.import_tensors or args.attach_broca or args.scale and not (args.export_tensors or args.export_broca)):
             core.save(args.state)
         if args.export_tensors:

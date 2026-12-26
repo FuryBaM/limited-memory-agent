@@ -12,6 +12,7 @@ from .core import SocialCore
 from .broca import render
 from .frames import BrocaFrames
 from .report import render_self_report
+from .thought import D_THOUGHT, ThoughtPacket, build_thought_packet, build_thought_vector
 
 
 def respond(core, packet, renderer=None):
