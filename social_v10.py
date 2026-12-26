@@ -184,8 +184,11 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
     if thought_bridge is not None:
         from mara.thought_bridge import ThoughtBridge
         bridge = ThoughtBridge.load(thought_bridge)
+    from mara.sleep import SleepReplayBuffer
+    sleep_buf = SleepReplayBuffer(capacity=64)
+    chat_history = []
     sid = 'A'
-    print('/кто ID   /сеанс   /опыт   /слова   /синапсы   /речь   /я   /люди   /язык   /тишина [n]   /исход benefit harm   /сохранить   /выход')
+    print('/кто ID   /сеанс   /опыт   /слова   /синапсы   /речь   /я   /люди   /язык   /сон   /тишина [n]   /исход benefit harm   /сохранить   /выход')
     try:
         while True:
             cmd = chat_line(core, sid, idle_sec, buffer).strip()
@@ -258,6 +261,18 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
                         entry = core.lexicon.entries[word]
                         print(f'  {word} expected_delta={entry.expected_delta:+.3f} heat={entry.heat:.2f}')
                 continue
+            if cmd == '/сон':
+                if bridge is not None:
+                    from mara.sleep import sleep_consolidate
+                    rep = sleep_consolidate(bridge, core, sleep_buf)
+                    print(f'[сон] ran={rep.ran} rolled_back={rep.rolled_back} episodes={rep.episodes_used} '
+                          f'val={rep.val_loss_before}->{rep.val_loss_after} reason={rep.reason}')
+                else:
+                    core.associative.decay(0.92)
+                    core.synaptic.decay(0.95, 0.98)
+                    sleep_buf.clear()
+                    print(f'[сон] гомеостатический сброс (assoc={len(core.associative)}, energy={core.energy:.2f})')
+                continue
             if cmd == '/опыт':
                 print(render_self_report(core.build_self_report()))
                 continue
@@ -285,7 +300,20 @@ def chat(state=None, adapter: InputAdapter | None = None, idle_sec=0., core=None
                 continue
             else:
                 if bridge is not None:
-                    v, text = bridge.respond_turn(core, sid, cmd, adapter)
+                    from mara.thought import build_drive_thought_packet
+                    v, text = bridge.respond_turn(core, sid, cmd, adapter, history=chat_history)
+                    if v.allow_speech and text:
+                        pkt = build_drive_thought_packet(core, sid, v)
+                        p_scores = core.field.perception_scores or {}
+                        sleep_buf.record(
+                            cmd, text, pkt, decision=v,
+                            prev_delta=v.prev_delta if v.prev_delta is not None else 0.0,
+                            trust=pkt.trust,
+                            coercion=float(p_scores.get('p_coercion', 0.0)),
+                            pressure=float(p_scores.get('p_pressure', 0.0)),
+                            history=chat_history,
+                        )
+                        chat_history.append((cmd, text))
                 else:
                     v, text = respond(core, ObservationInput(sid, features=adapter.extract(cmd)))
             brain = core.field.diagnostics()

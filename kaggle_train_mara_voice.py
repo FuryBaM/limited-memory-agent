@@ -62,6 +62,73 @@ def _iter_local_texts(paths):
             yield path.read_text(encoding="utf-8", errors="ignore")
 
 
+def _extract_row_text(row: dict) -> str:
+    """Extract clean Russian text or dialogue turn from diverse HuggingFace dataset schemas."""
+    if not isinstance(row, dict):
+        return ""
+    # Skip explicitly irrelevant negative samples (e.g., Den4ikAI/russian_dialogues).
+    rel = row.get("relevance")
+    if rel is not None and str(rel).strip() in ("0", "False", "false"):
+        return ""
+
+    # Pair schemas: question/answer, context/response, prompt/completion, user/assistant
+    for q_key, a_key in (
+        ("question", "answer"),
+        ("context", "response"),
+        ("prompt", "completion"),
+        ("user", "assistant"),
+    ):
+        qv = row.get(q_key)
+        av = row.get(a_key)
+        if isinstance(qv, str) and isinstance(av, str):
+            qs, as_ = qv.strip(), av.strip()
+            if qs and as_:
+                return f"<|user|>{qs}<|eos|>\n<|mara|>{as_}<|eos|>\n"
+
+    # Multi-turn schemas: messages / conversations / dialog / dialogue
+    for list_key in ("messages", "conversations", "dialog", "dialogue"):
+        items = row.get(list_key)
+        if isinstance(items, list) and items:
+            parts = []
+            for idx, item in enumerate(items):
+                if isinstance(item, str):
+                    s = item.strip()
+                    if s:
+                        tag = "<|user|>" if idx % 2 == 0 else "<|mara|>"
+                        parts.append(f"{tag}{s}<|eos|>\n")
+                elif isinstance(item, dict):
+                    role = str(item.get("role") or item.get("from") or "").lower()
+                    content = item.get("content") or item.get("value") or ""
+                    if isinstance(content, str) and content.strip():
+                        tag = "<|mara|>" if role in ("assistant", "gpt", "bot", "mara") else "<|user|>"
+                        parts.append(f"{tag}{content.strip()}<|eos|>\n")
+            if parts:
+                return "".join(parts)
+
+    # Subtitle/parallel translation dict
+    tr = row.get("translation")
+    if isinstance(tr, dict):
+        ru = tr.get("ru")
+        if isinstance(ru, str) and ru.strip():
+            return ru.strip()
+
+    # Plain literary / encyclopedia text
+    for key in ("text", "content", "body"):
+        val = row.get(key)
+        if isinstance(val, str) and len(val.strip()) >= 20:
+            return val.strip()
+    return ""
+
+
+def _parse_hf_source_spec(spec: str):
+    parts = spec.split(":")
+    if len(parts) == 1:
+        return parts[0].strip(), "", 10000
+    if len(parts) == 2:
+        return parts[0].strip(), parts[1].strip(), 10000
+    return parts[0].strip(), parts[1].strip(), max(1, int(parts[2]))
+
+
 def _iter_hf_texts(dataset_name, config_name, max_docs):
     from datasets import load_dataset
 
@@ -70,12 +137,29 @@ def _iter_hf_texts(dataset_name, config_name, max_docs):
         if config_name
         else load_dataset(dataset_name, split="train", streaming=True)
     )
-    for i, row in enumerate(ds):
-        if i >= max_docs:
+    count = 0
+    for row in ds:
+        if count >= max_docs:
             break
-        txt = row.get("text") or ""
-        if len(txt) >= 80:
+        txt = _extract_row_text(row)
+        if len(txt) >= 16:
+            count += 1
             yield txt
+
+
+def _load_hf_sources(specs):
+    collected = []
+    for spec in specs:
+        name, cfg, max_docs = _parse_hf_source_spec(spec)
+        if not name:
+            continue
+        try:
+            docs = list(_iter_hf_texts(name, cfg, max_docs))
+            print(f"[data] loaded {len(docs):,} docs from {name}{(':' + cfg) if cfg else ''}", flush=True)
+            collected.extend(docs)
+        except Exception as exc:
+            print(f"[data] warning: skipped {spec} ({exc})", flush=True)
+    return collected
 
 
 def _run_distillation(teacher_name, out_jsonl, n_samples, seed):
@@ -168,9 +252,15 @@ def main():
     parser.add_argument("--bridge-out", type=Path, default=Path("/kaggle/working/mara_voice_bridge"))
     parser.add_argument("--corpus", nargs="*", default=["v25/crime_and_punishment.txt"])
     parser.add_argument("--books-dir", type=Path, help="Optional directory of UTF-8 .txt books")
-    parser.add_argument("--hf-dataset", default="", help="Optional HF dataset name (e.g. wikimedia/wikipedia)")
+    parser.add_argument("--hf-dataset", default="", help="Optional single HF dataset name (e.g. wikimedia/wikipedia)")
     parser.add_argument("--hf-config", default="", help="Optional HF dataset config (e.g. 20231101.ru)")
     parser.add_argument("--hf-max-docs", type=int, default=20000)
+    parser.add_argument(
+        "--hf-sources",
+        nargs="*",
+        default=[],
+        help="Multiple HF streaming sources formatted as dataset[:config]:max_docs",
+    )
     parser.add_argument("--vocab-size", type=int, default=16384)
     parser.add_argument("--seq-len", type=int, default=512)
     parser.add_argument("--batch-size", type=int, default=4)
@@ -205,6 +295,11 @@ def main():
     if distill_path.is_file():
         sources.append(str(distill_path))
 
+    hf_specs = list(args.hf_sources)
+    if args.hf_dataset:
+        hf_specs.append(f"{args.hf_dataset}:{args.hf_config}:{args.hf_max_docs}")
+    hf_docs = _load_hf_sources(hf_specs) if hf_specs else []
+
     # Stage A: Pure-Python byte-level BPE tokenizer.
     tok_path = args.out_dir / "mara_tokenizer.json"
     if args.resume and tok_path.is_file():
@@ -213,8 +308,9 @@ def main():
     else:
         t0 = time.time()
         tok_texts = list(_iter_local_texts(sources))
-        if args.hf_dataset:
-            tok_texts.extend(_iter_hf_texts(args.hf_dataset, args.hf_config, min(2000, args.hf_max_docs)))
+        if hf_docs:
+            sample_hf = hf_docs[: min(4000, len(hf_docs))]
+            tok_texts.extend(sample_hf)
         vocab_sz = 512 if args.tiny else args.vocab_size
         tok = MaraByteTokenizer.train_from_texts(tok_texts, vocab_size=vocab_sz, max_chars=8_000_000)
         tok.save(tok_path)
@@ -224,16 +320,14 @@ def main():
             flush=True,
         )
 
-    # Pre-tokenize packed stream into uint16/int32 buffer (fast & bounded).
-    print("[data] packing token stream...", flush=True)
+    # Pre-tokenize and interleave all sources (dialogues + books + Wikipedia).
+    print("[data] packing interleaved token stream...", flush=True)
+    all_docs = list(_iter_local_texts(sources)) + hf_docs
+    random.Random(args.seed).shuffle(all_docs)
     token_buf = []
-    for txt in _iter_local_texts(sources):
+    for txt in all_docs:
         token_buf.extend(tok.encode(txt))
         token_buf.append(tok.eos_token_id)
-    if args.hf_dataset:
-        for txt in _iter_hf_texts(args.hf_dataset, args.hf_config, args.hf_max_docs):
-            token_buf.extend(tok.encode(txt))
-            token_buf.append(tok.eos_token_id)
     min_needed = args.seq_len + 2
     if len(token_buf) < min_needed:
         raise RuntimeError(f"not enough tokens ({len(token_buf)} < {min_needed}); provide larger corpus")
