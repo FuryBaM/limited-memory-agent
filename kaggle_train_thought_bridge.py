@@ -1,6 +1,9 @@
-"""Train Mara V27/V28.1 ThoughtBridge (soft-prompt legacy OR brain signal stream + latent thinker).
+"""Train Mara V27/V28.1/V29 ThoughtBridge.
 
-Designed for Kaggle T4 GPU (also runs on CPU for small experiments).
+Modes:
+- drive  (V29 default): label-free continuous brain drives + LatentThinker + Stage 2 SimPO
+- stream (V28.1): brain signal stream + LatentThinker
+- legacy (V27): single 64D z_thought soft-prompt projector
 """
 import argparse
 from collections import defaultdict
@@ -10,8 +13,16 @@ import random
 
 from mara import ObservationInput, SocialCore, SpeechPlan
 from mara.adapter import StructuralInputAdapter
-from mara.thought import build_brain_thought_packet, build_thought_packet
-from mara.thought_dataset import UNSEEN_EVAL_SCENARIOS, generate_dataset
+from mara.thought import (
+    build_brain_thought_packet,
+    build_drive_thought_packet,
+    build_thought_packet,
+)
+from mara.thought_dataset import (
+    UNSEEN_EVAL_SCENARIOS,
+    generate_dataset,
+    generate_preference_dataset,
+)
 
 
 def _load_jsonl(path):
@@ -23,10 +34,10 @@ def _load_jsonl(path):
     return rows
 
 
-def _stratified_split(rows, rng, train_frac=0.85):
+def _stratified_split(rows, rng, key="action", train_frac=0.85):
     buckets = defaultdict(list)
     for r in rows:
-        buckets[r.get("action", "unknown")].append(r)
+        buckets[r.get(key, "unknown")].append(r)
     train_rows, val_rows = [], []
     for items in buckets.values():
         rng.shuffle(items)
@@ -43,14 +54,14 @@ def _stratified_split(rows, rng, train_frac=0.85):
     return train_rows, val_rows
 
 
-def _make_step_grouped_batches(rows, batch_size, rng, mode):
-    if mode != "stream":
+def _make_step_grouped_batches(rows, batch_size, rng, mode, step_key="n_think_steps"):
+    if mode == "legacy":
         shuffled = list(rows)
         rng.shuffle(shuffled)
         return [shuffled[i : i + batch_size] for i in range(0, len(shuffled), batch_size)]
     buckets = defaultdict(list)
     for r in rows:
-        buckets[int(r.get("n_think_steps", 2))].append(r)
+        buckets[int(r.get(step_key, 2))].append(r)
     batches = []
     for items in buckets.values():
         rng.shuffle(items)
@@ -67,6 +78,16 @@ def _make_grad_scaler(torch_mod, enabled):
 
 
 def _batch_loss(bridge, batch, mode):
+    if mode == "drive":
+        return bridge.forward_loss_stream(
+            [r["drive_tokens"] for r in batch],
+            [r["drive_types"] for r in batch],
+            [r["drive_mask"] for r in batch],
+            [r.get("drive_think_steps", 2) for r in batch],
+            [r["user"] for r in batch],
+            [r["reply"] for r in batch],
+            histories=[r.get("history", ()) for r in batch],
+        )
     if mode == "stream":
         return bridge.forward_loss_stream(
             [r["brain_tokens"] for r in batch],
@@ -84,9 +105,26 @@ def _batch_loss(bridge, batch, mode):
     )
 
 
+def _batch_pref_loss(bridge, batch, args):
+    return bridge.forward_preference_stream_loss(
+        [r["drive_tokens"] for r in batch],
+        [r["drive_types"] for r in batch],
+        [r["drive_mask"] for r in batch],
+        [r.get("drive_think_steps", 2) for r in batch],
+        [r["user"] for r in batch],
+        [r["chosen"] for r in batch],
+        [r["rejected"] for r in batch],
+        histories=[r.get("history", ()) for r in batch],
+        margins=[r.get("margin", 1.0) for r in batch],
+        beta=args.pref_beta,
+        gamma=args.pref_gamma,
+        sft_weight=args.pref_sft_weight,
+    )
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Train Mara V27/V28.1 ThoughtBridge")
-    parser.add_argument("--mode", choices=("stream", "legacy"), default="stream")
+    parser = argparse.ArgumentParser(description="Train Mara V27/V28.1/V29 ThoughtBridge")
+    parser.add_argument("--mode", choices=("drive", "stream", "legacy"), default="drive")
     parser.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     parser.add_argument("--dtype", choices=("auto", "fp16", "bf16", "fp32"), default="auto")
     parser.add_argument("--out-dir", type=Path, default=Path("thought_bridge_out"))
@@ -103,6 +141,11 @@ def main():
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--lora-lr", type=float, default=3e-5)
     parser.add_argument("--weight-decay", type=float, default=0.05)
+    parser.add_argument("--pref-epochs", type=int, default=3)
+    parser.add_argument("--pref-lr", type=float, default=1.5e-4)
+    parser.add_argument("--pref-beta", type=float, default=2.0)
+    parser.add_argument("--pref-gamma", type=float, default=0.5)
+    parser.add_argument("--pref-sft-weight", type=float, default=0.25)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -126,7 +169,8 @@ def main():
 
     rows = _load_jsonl(ds_path)
     rng = random.Random(args.seed)
-    train_rows, val_rows = _stratified_split(rows, rng, train_frac=0.85)
+    train_rows, val_rows = _stratified_split(rows, rng, key="action", train_frac=0.85)
+    step_key = "drive_think_steps" if args.mode == "drive" else "n_think_steps"
     print(
         f"[thought_bridge] mode={args.mode} train={len(train_rows)} val={len(val_rows)} "
         f"model={args.model} dtype={args.dtype}",
@@ -165,9 +209,10 @@ def main():
     best_val = float("inf")
     best_epoch = 0
     best_state = None
+    print("\n=== Stage 1: SFT ===", flush=True)
     for epoch in range(1, args.epochs + 1):
         bridge.train_mode(True)
-        batches = _make_step_grouped_batches(train_rows, args.batch_size, rng, args.mode)
+        batches = _make_step_grouped_batches(train_rows, args.batch_size, rng, args.mode, step_key=step_key)
         t_losses = []
         opt.zero_grad(set_to_none=True)
         for step_idx, batch in enumerate(batches, 1):
@@ -191,7 +236,9 @@ def main():
         scheduler.step()
 
         bridge.train_mode(False)
-        v_batches = _make_step_grouped_batches(val_rows, args.batch_size, random.Random(0), args.mode)
+        v_batches = _make_step_grouped_batches(
+            val_rows, args.batch_size, random.Random(0), args.mode, step_key=step_key
+        )
         v_weighted = 0.0
         v_total = 0
         with torch.no_grad():
@@ -224,10 +271,96 @@ def main():
     if best_state is not None:
         bridge.load_adapter_state(best_state)
     print(
-        f"[thought_bridge] restored best checkpoint from epoch {best_epoch} "
-        f"(val_loss={best_val:.4f}) -> {args.out_dir}",
+        f"[thought_bridge] Stage 1 best epoch={best_epoch} (val_loss={best_val:.4f}) -> {args.out_dir}",
         flush=True,
     )
+
+    if args.mode == "drive" and args.pref_epochs > 0:
+        pref_path = args.out_dir / "drive_preferences.jsonl"
+        p_info = generate_preference_dataset(pref_path, state_path=args.state, seed=args.seed)
+        print("\n=== Stage 2: SimPO preference alignment ===", flush=True)
+        print("[thought_bridge] generated preferences:", json.dumps(p_info, ensure_ascii=False), flush=True)
+        p_rows = _load_jsonl(pref_path)
+        p_rng = random.Random(args.seed + 17)
+        p_train, p_val = _stratified_split(p_rows, p_rng, key="kind", train_frac=0.80)
+        print(
+            f"[thought_bridge] pref_train={len(p_train)} pref_val={len(p_val)} "
+            f"beta={args.pref_beta} gamma={args.pref_gamma} sft_w={args.pref_sft_weight}",
+            flush=True,
+        )
+        p_opt = torch.optim.AdamW(
+            bridge.parameter_groups(
+                lr_brain=args.pref_lr,
+                lr_lora=args.lora_lr * 0.5,
+                weight_decay=args.weight_decay,
+            )
+        )
+        p_sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+            p_opt, T_max=max(1, args.pref_epochs), eta_min=args.pref_lr * 0.1
+        )
+        p_scaler = _make_grad_scaler(torch, enabled=use_scaler)
+        best_pref = float("inf")
+        best_pref_epoch = 0
+        best_pref_state = best_state
+        for ep in range(1, args.pref_epochs + 1):
+            bridge.train_mode(True)
+            p_batches = _make_step_grouped_batches(
+                p_train, 1, p_rng, "drive", step_key="drive_think_steps"
+            )
+            tr_losses, tr_accs = [], []
+            p_opt.zero_grad(set_to_none=True)
+            for s_idx, batch in enumerate(p_batches, 1):
+                loss, acc = _batch_pref_loss(bridge, batch, args)
+                tr_losses.append(float(loss.item()))
+                tr_accs.append(acc)
+                sl = loss / float(accum)
+                if use_scaler:
+                    p_scaler.scale(sl).backward()
+                else:
+                    sl.backward()
+                if s_idx % accum == 0 or s_idx == len(p_batches):
+                    if use_scaler:
+                        p_scaler.unscale_(p_opt)
+                    torch.nn.utils.clip_grad_norm_(bridge.trainable_parameters(), 1.0)
+                    if use_scaler:
+                        p_scaler.step(p_opt)
+                        p_scaler.update()
+                    else:
+                        p_opt.step()
+                    p_opt.zero_grad(set_to_none=True)
+            p_sched.step()
+
+            bridge.train_mode(False)
+            vl_sum = va_sum = v_n = 0.0
+            with torch.no_grad():
+                for item in p_val:
+                    vl, va = _batch_pref_loss(bridge, [item], args)
+                    vl_sum += float(vl.item())
+                    va_sum += va
+                    v_n += 1.0
+            v_ploss = vl_sum / max(1.0, v_n)
+            v_pacc = va_sum / max(1.0, v_n)
+            t_ploss = sum(tr_losses) / max(1, len(tr_losses))
+            t_pacc = sum(tr_accs) / max(1, len(tr_accs))
+            marker = ""
+            if v_ploss < best_pref:
+                best_pref = v_ploss
+                best_pref_epoch = ep
+                best_pref_state = bridge._adapter_state()
+                bridge.save(args.out_dir)
+                marker = " [*best-pref]"
+            print(
+                f"pref {ep:02d}/{args.pref_epochs} | train_loss={t_ploss:.4f} acc={t_pacc:.2f} | "
+                f"val_loss={v_ploss:.4f} acc={v_pacc:.2f}{marker}",
+                flush=True,
+            )
+        if best_pref_state is not None:
+            bridge.load_adapter_state(best_pref_state)
+        print(
+            f"[thought_bridge] Stage 2 best pref_epoch={best_pref_epoch} "
+            f"(val_pref_loss={best_pref:.4f}) -> {args.out_dir}",
+            flush=True,
+        )
 
     adapter = StructuralInputAdapter()
 
@@ -237,24 +370,41 @@ def main():
             probe_core = SocialCore(seed=args.seed)
             probe_core.field.energy = energy
             band = "low" if energy < 0.30 else "high" if energy > 0.70 else "mid"
+            d = None
             if text:
-                probe_core.process(ObservationInput("Probe", features=adapter.extract(text)))
+                d = probe_core.process(ObservationInput("Probe", features=adapter.extract(text)))
                 probe_core.field.energy = energy
-            plan = SpeechPlan(
-                action=action,
-                energy_band=band,
-                reason="force" if action == "refuse" else "",
-            )
-            if args.mode == "stream":
+            if args.mode == "drive":
+                packet = build_drive_thought_packet(
+                    probe_core, "Probe", d, initiative=(action == "initiate")
+                )
+                reply = bridge.generate(packet, text, temperature=0.5)
+                print(
+                    f"  [e={packet.energy:.2f} trust={packet.trust:.2f} "
+                    f"bnd={packet.boundary_drive:.2f} appr={packet.approach_drive:+.2f} | "
+                    f"brain={sum(packet.token_mask)}/9 | think={packet.n_think_steps} | "
+                    f"max={packet.max_tokens}] «{text}» -> {reply}",
+                    flush=True,
+                )
+            elif args.mode == "stream":
+                plan = SpeechPlan(
+                    action=action,
+                    energy_band=band,
+                    reason="force" if action == "refuse" else "",
+                )
                 packet = build_brain_thought_packet(probe_core, "Probe", plan)
                 reply = bridge.generate(packet, text, temperature=0.5)
-                active_n = sum(packet.token_mask)
                 print(
-                    f"  [{action}/{band} | brain={active_n}/9 | think={packet.n_think_steps}] "
+                    f"  [{action}/{band} | brain={sum(packet.token_mask)}/9 | think={packet.n_think_steps}] "
                     f"«{text}» -> {reply}",
                     flush=True,
                 )
             else:
+                plan = SpeechPlan(
+                    action=action,
+                    energy_band=band,
+                    reason="force" if action == "refuse" else "",
+                )
                 packet = build_thought_packet(probe_core, "Probe", plan)
                 reply = bridge.generate(packet, text, temperature=0.5)
                 print(f"  [{action}/{band}] «{text}» -> {reply}", flush=True)

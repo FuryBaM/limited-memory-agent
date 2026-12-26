@@ -134,6 +134,9 @@ class SocialCore:
     def brain_thought_packet(self, sid, plan):
         return thought.build_brain_thought_packet(self, sid, plan)
 
+    def drive_thought_packet(self, sid, decision=None, *, initiative=False):
+        return thought.build_drive_thought_packet(self, sid, decision, initiative=initiative)
+
     def save(self, path):
         if str(path).endswith('.safetensors'):
             return self.export_tensors(path)

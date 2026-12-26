@@ -53,6 +53,20 @@ class BrainThoughtPacket:
     vector: tuple[float, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class DriveThoughtPacket:
+    tokens: tuple[tuple[float, ...], ...]
+    token_types: tuple[int, ...]
+    token_mask: tuple[int, ...]
+    n_think_steps: int
+    max_tokens: int
+    energy: float
+    trust: float
+    boundary_drive: float
+    approach_drive: float
+    initiative_drive: float
+
+
 def _clamp(x, lo=-1.0, hi=1.0):
     if not math.isfinite(x):
         return 0.0
@@ -368,4 +382,216 @@ def build_brain_thought_packet(core, sid, plan) -> BrainThoughtPacket:
         anchors=tuple(plan.anchors),
         reason=plan.reason,
         vector=vec,
+    )
+
+
+def _continuous_max_tokens(energy: float) -> int:
+    return int(round(28.0 + 84.0 * _clamp(energy, 0.0, 1.0)))
+
+
+def _drive_state_token(core, sid, decision=None, *, initiative=False):
+    speaker = core.memory.speakers.get(sid)
+    energy = _clamp(core.energy, 0.0, 1.0)
+    fatigue = 1.0 - energy
+    trust = _clamp(
+        speaker.contact
+        if (speaker is not None and speaker.contact is not None)
+        else speaker.trust
+        if speaker is not None
+        else 0.5,
+        0.0,
+        1.0,
+    )
+    harm = _clamp(speaker.harm, 0.0, 1.0) if speaker is not None else 0.0
+    benefit = _clamp(speaker.benefit, 0.0, 1.0) if speaker is not None else 0.5
+    last_risk = _clamp(speaker.last_risk, 0.0, 1.0) if speaker is not None else 0.0
+    sp_surprise = _clamp(speaker.surprise, 0.0, 1.0) if speaker is not None else 0.0
+    fast_error = _clamp(speaker.fast_error, 0.0, 1.0) if speaker is not None else 0.0
+    archive_error = _clamp(speaker.archive_error, 0.0, 1.0) if speaker is not None else 0.0
+    turns = speaker.turns if speaker is not None else 0
+    cold = float(speaker.cold) if speaker is not None else 0.0
+
+    signal = speaker.last_signal if speaker is not None else None
+    if isinstance(signal, tuple) and len(signal) >= 4:
+        surprise_level = {"low": 0.0, "mid": 0.5, "high": 1.0}.get(signal[0], 0.0)
+        contradiction_level = {"none": 0.0, "mild": 0.5, "sharp": 1.0}.get(signal[1], 0.0)
+        repetition_level = {"low": 0.0, "mid": 0.5, "high": 1.0}.get(signal[2], 0.0)
+        volatility_level = 1.0 if signal[3] == "shifting" else 0.0
+    else:
+        surprise_level = contradiction_level = repetition_level = volatility_level = 0.0
+
+    reason_nodes = tuple(decision.reason_nodes) if (decision is not None and hasattr(decision, "reason_nodes")) else ()
+    coercion_level = 1.0 if any("coercion" in str(n) for n in reason_nodes) else 0.0
+    pressure_level = 1.0 if any("pressure" in str(n) for n in reason_nodes) else 0.5 * repetition_level
+    if any(str(n) == "contradiction=1" for n in reason_nodes):
+        contradiction_level = max(contradiction_level, 1.0)
+
+    stress_level = math.tanh(float(core.self_regulation.streak) / 4.0)
+    boundary_drive = _clamp(
+        max(last_risk, harm, 1.0 - trust, 0.85 * coercion_level, 0.70 * pressure_level),
+        0.0,
+        1.0,
+    )
+    approach_drive = _clamp(
+        (benefit - harm) + 0.6 * (trust - 0.5) - 0.8 * last_risk - 0.5 * coercion_level,
+        -1.0,
+        1.0,
+    )
+    initiative_drive = 1.0 if initiative else _clamp(core.idle.pressure, 0.0, 1.0)
+
+    controls = core.last_controls
+    c_eg = _clamp(controls.energy_guard / 0.30, -1.0, 1.0)
+    c_pr = _clamp(controls.plasticity_rate / 0.45, -1.0, 1.0)
+    c_ss = _clamp(controls.stress_shift / 0.30, -1.0, 1.0)
+    c_ti = _clamp(controls.trust_inertia / 0.30, -1.0, 1.0)
+
+    active_ratio = _clamp(len(core.field.active) / max(1, core.field.active_limit), 0.0, 1.0)
+    plastic_ratio = _clamp(len(core.field.plastic) / max(1, core.field.capacity), 0.0, 1.0)
+    synaptic_ratio = _clamp(len(core.synaptic.slots) / max(1, core.synaptic.capacity), 0.0, 1.0)
+
+    head = [
+        energy,
+        fatigue,
+        trust,
+        harm,
+        benefit,
+        last_risk,
+        sp_surprise,
+        fast_error,
+        archive_error,
+        stress_level,
+        boundary_drive,
+        approach_drive,
+        contradiction_level,
+        surprise_level,
+        repetition_level,
+        volatility_level,
+        coercion_level,
+        pressure_level,
+        _clamp(core.field.assoc_score),
+        _clamp(core.field.token_cosine),
+        _clamp(core.field.prev_delta or 0.0),
+        initiative_drive,
+        c_eg,
+        c_pr,
+        c_ss,
+        c_ti,
+        _clamp(core.reconfig_cost, 0.0, 1.0),
+        math.tanh(float(turns) / 10.0),
+        cold,
+        active_ratio,
+        plastic_ratio,
+        synaptic_ratio,
+    ]
+    tok_vec = core.field.token_vector
+    gist = (
+        _fold_norm(tok_vec.data, 16)
+        if (tok_vec is not None and any(tok_vec.data))
+        else [0.0] * 16
+    )
+    summary = {
+        "energy": energy,
+        "trust": trust,
+        "boundary_drive": boundary_drive,
+        "approach_drive": approach_drive,
+        "initiative_drive": initiative_drive,
+        "contradiction_level": contradiction_level,
+        "surprise_level": surprise_level,
+    }
+    return tuple(head + gist), summary
+
+
+def _compute_drive_think_steps(
+    energy: float, contradiction_level: float, surprise_level: float, boundary_drive: float
+) -> int:
+    if energy < 0.30:
+        return 1
+    hard = contradiction_level >= 0.8 or surprise_level >= 0.8 or boundary_drive >= 0.7
+    if energy < 0.70:
+        return 3 if hard else 2
+    return 4 if hard else 3
+
+
+def build_drive_thought_packet(
+    core, sid, decision=None, *, initiative=False
+) -> DriveThoughtPacket:
+    """Emit a label-free sequence of continuous live brain-activity tokens from SocialCore."""
+    zeros = (0.0,) * D_BRAIN_TOKEN
+    state_tok, info = _drive_state_token(core, sid, decision, initiative=initiative)
+    tokens = [state_tok]
+    types = [BRAIN_TYPE_STATE]
+    mask = [1]
+
+    layer = core.synaptic
+    speaker = core.memory.speakers.get(sid)
+    trace = speaker.pending_turn if speaker is not None else None
+    raw_inputs = (
+        trace.tokens
+        if (trace is not None and trace.tokens)
+        else (speaker.echo,)
+        if (speaker is not None and speaker.echo)
+        else ()
+    )
+    input_slots = []
+    seen_slots = set()
+    p = layer.d_plast
+    for tok in raw_inputs:
+        idx = layer.slots.get(tok)
+        if idx is None or idx in seen_slots:
+            continue
+        seen_slots.add(idx)
+        plast_row = layer.plastic.data[idx * p : (idx + 1) * p]
+        score = float(layer.gain.data[idx]) * (1.0 + math.hypot(*plast_row))
+        input_slots.append((score, tok, idx))
+    input_slots.sort(key=lambda item: (-item[0], item[1]))
+    for _, _, idx in input_slots[:4]:
+        tokens.append(_synaptic_brain_token(layer, idx, 1.0))
+        types.append(BRAIN_TYPE_SYN_INPUT)
+        mask.append(1)
+    while len(tokens) < 5:
+        tokens.append(zeros)
+        types.append(BRAIN_TYPE_SYN_INPUT)
+        mask.append(0)
+
+    hot_slots = []
+    for tok, idx in layer.slots.items():
+        if idx in seen_slots:
+            continue
+        score = float(layer.heat.data[idx]) * float(layer.gain.data[idx])
+        hot_slots.append((score, tok, idx))
+    hot_slots.sort(key=lambda item: (-item[0], item[1]))
+    for _, _, idx in hot_slots[:2]:
+        tokens.append(_synaptic_brain_token(layer, idx, 0.0))
+        types.append(BRAIN_TYPE_SYN_HOT)
+        mask.append(1)
+    while len(tokens) < 7:
+        tokens.append(zeros)
+        types.append(BRAIN_TYPE_SYN_HOT)
+        mask.append(0)
+
+    for ptok in _policy_memory_tokens(core, sid, max_k=2):
+        tokens.append(ptok)
+        types.append(BRAIN_TYPE_POLICY)
+        mask.append(1)
+    while len(tokens) < MAX_BRAIN_TOKENS:
+        tokens.append(zeros)
+        types.append(BRAIN_TYPE_POLICY)
+        mask.append(0)
+
+    return DriveThoughtPacket(
+        tokens=tuple(tokens),
+        token_types=tuple(types),
+        token_mask=tuple(mask),
+        n_think_steps=_compute_drive_think_steps(
+            info["energy"],
+            info["contradiction_level"],
+            info["surprise_level"],
+            info["boundary_drive"],
+        ),
+        max_tokens=_continuous_max_tokens(info["energy"]),
+        energy=info["energy"],
+        trust=info["trust"],
+        boundary_drive=info["boundary_drive"],
+        approach_drive=info["approach_drive"],
+        initiative_drive=info["initiative_drive"],
     )

@@ -1,4 +1,4 @@
-"""PyTorch Mind-to-Speech bridges for Mara V27 (soft-prompt) and V28 (brain stream + latent thinker).
+"""PyTorch Mind-to-Speech bridges for Mara V27 (soft-prompt), V28 (brain stream) and V29 (continuous drive + SimPO).
 
 This module is intentionally NOT imported by mara/__init__.py so the core stays
 zero-dependency. Import it only when training or running with a pretrained LM.
@@ -15,6 +15,7 @@ from .thought import (
     N_BRAIN_TYPES,
     ThoughtPacket,
     build_brain_thought_packet,
+    build_drive_thought_packet,
     build_thought_packet,
 )
 
@@ -33,9 +34,26 @@ def _require_torch():
 
 
 SYSTEM_PROMPT = (
-    "Ты — Мара. Отвечай по-русски естественно, ясно и без лишней воды, "
-    "точно следуя своим внутренним сигналам."
+    "Ты — Мара. Общайся с собеседником на «ты», по-русски, "
+    "естественно, кратко и живо, следуя своим внутренним сигналам."
 )
+
+
+def _trim_incomplete_tail(text: str, hit_limit: bool) -> str:
+    text = (text or "").split("\n", 1)[0].strip()
+    if not hit_limit or not text:
+        return text
+    if text[-1] in ".!?…":
+        return text
+    last_end = max(text.rfind(ch) for ch in (".", "!", "?", "…"))
+    if last_end >= int(len(text) * 0.4):
+        return text[: last_end + 1].strip()
+    if " " in text:
+        trimmed = text.rsplit(" ", 1)[0].rstrip(",;:-—")
+        if trimmed and trimmed[-1] not in ".!?…":
+            return trimmed + "."
+        return trimmed
+    return text
 
 
 def format_prompt(user_text: str) -> str:
@@ -228,7 +246,7 @@ class ThoughtBridge:
         model=None,
         tokenizer=None,
     ):
-        if mode not in ("legacy", "stream"):
+        if mode not in ("legacy", "stream", "drive"):
             raise ValueError(f"unsupported ThoughtBridge mode: {mode}")
         if dtype not in ("auto", "fp16", "bf16", "fp32"):
             raise ValueError(f"unsupported dtype: {dtype}")
@@ -262,7 +280,7 @@ class ThoughtBridge:
             else:
                 load_dtype = (
                     torch.float16
-                    if (self.device.type == "cuda" and self.mode == "stream")
+                    if (self.device.type == "cuda" and self.mode in ("stream", "drive"))
                     else torch.float32
                 )
             self.model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=load_dtype)
@@ -456,7 +474,7 @@ class ThoughtBridge:
         out = self.model(inputs_embeds=embeds, attention_mask=full_mask, labels=full_labels)
         return out.loss
 
-    def forward_loss_stream(
+    def _stream_sequence_avg_logp(
         self,
         brain_tokens,
         brain_types,
@@ -466,9 +484,9 @@ class ThoughtBridge:
         target_replies,
         histories=None,
     ):
-        torch, _, _ = _require_torch()
-        if self.mode != "stream":
-            raise RuntimeError("forward_loss_stream requires mode='stream'")
+        torch, _, F = _require_torch()
+        if self.mode not in ("stream", "drive"):
+            raise RuntimeError("_stream_sequence_avg_logp requires mode='stream' or 'drive'")
 
         b_tok = (
             brain_tokens.to(self.device, dtype=torch.float32)
@@ -486,7 +504,6 @@ class ThoughtBridge:
             else torch.tensor(brain_mask, dtype=torch.long, device=self.device)
         )
         bsz = b_tok.shape[0]
-        eos_id = self.tokenizer.eos_token_id
         pad_id = self.tokenizer.pad_token_id
         if histories is None:
             histories = [() for _ in range(bsz)]
@@ -512,9 +529,10 @@ class ThoughtBridge:
         r_mask = torch.zeros((bsz, max_r), dtype=torch.long, device=self.device)
         r_labels = torch.full((bsz, max_r), -100, dtype=torch.long, device=self.device)
         for i, s in enumerate(r_seqs):
-            r_ids_t[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
-            r_mask[i, : len(s)] = 1
-            r_labels[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
+            if s:
+                r_ids_t[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
+                r_mask[i, : len(s)] = 1
+                r_labels[i, : len(s)] = torch.tensor(s, dtype=torch.long, device=self.device)
 
         emb_layer = self.model.get_input_embeddings()
         prompt_embeds = emb_layer(p_ids)
@@ -563,10 +581,89 @@ class ThoughtBridge:
         out = self.model(
             inputs_embeds=full_embeds,
             attention_mask=full_mask,
-            labels=full_labels,
             use_cache=False,
         )
-        return out.loss.float()
+        shift_logits = out.logits[:, :-1, :].float()
+        shift_labels = full_labels[:, 1:]
+        valid = shift_labels != -100
+        safe_labels = shift_labels.clamp(min=0)
+        tok_nll = F.cross_entropy(
+            shift_logits.reshape(-1, shift_logits.shape[-1]),
+            safe_labels.reshape(-1),
+            reduction="none",
+        ).reshape(bsz, -1)
+        tok_nll = tok_nll * valid.float()
+        counts = valid.float().sum(dim=1).clamp(min=1.0)
+        avg_logp = -(tok_nll.sum(dim=1) / counts)
+        nll_loss = tok_nll.sum() / valid.float().sum().clamp(min=1.0)
+        return nll_loss, avg_logp
+
+    def forward_loss_stream(
+        self,
+        brain_tokens,
+        brain_types,
+        brain_mask,
+        n_think_steps,
+        user_texts,
+        target_replies,
+        histories=None,
+    ):
+        nll_loss, _ = self._stream_sequence_avg_logp(
+            brain_tokens,
+            brain_types,
+            brain_mask,
+            n_think_steps,
+            user_texts,
+            target_replies,
+            histories=histories,
+        )
+        return nll_loss
+
+    def forward_preference_stream_loss(
+        self,
+        brain_tokens,
+        brain_types,
+        brain_mask,
+        n_think_steps,
+        user_texts,
+        chosen_replies,
+        rejected_replies,
+        *,
+        histories=None,
+        margins=None,
+        beta=2.0,
+        gamma=0.5,
+        sft_weight=0.25,
+    ):
+        """Reference-free SimPO + NLL preference loss weighted by SocialCore homeostatic margins."""
+        torch, _, F = _require_torch()
+        nll_pos, logp_pos = self._stream_sequence_avg_logp(
+            brain_tokens,
+            brain_types,
+            brain_mask,
+            n_think_steps,
+            user_texts,
+            chosen_replies,
+            histories=histories,
+        )
+        _, logp_neg = self._stream_sequence_avg_logp(
+            brain_tokens,
+            brain_types,
+            brain_mask,
+            n_think_steps,
+            user_texts,
+            rejected_replies,
+            histories=histories,
+        )
+        if margins is None:
+            weights = torch.ones_like(logp_pos)
+        else:
+            weights = torch.tensor(list(margins), dtype=torch.float32, device=self.device).clamp(0.25, 2.0)
+        diff = logp_pos - logp_neg
+        simpo = -F.logsigmoid(float(beta) * (diff - float(gamma)))
+        loss = (simpo * weights).mean() + float(sft_weight) * nll_pos
+        acc = float((diff > 0).float().mean().item())
+        return loss, acc
 
     def _sample_next(self, logits, temperature, top_p):
         torch, _, F = _require_torch()
@@ -630,6 +727,7 @@ class ThoughtBridge:
             eos_id = self.tokenizer.eos_token_id
             newline_ids = set(self.tokenizer.encode("\n", add_special_tokens=False))
             generated = []
+            hit_limit = True
             past = None
             for _ in range(packet.max_tokens):
                 out = self.model(inputs_embeds=cur_embeds, past_key_values=past, use_cache=True)
@@ -637,12 +735,13 @@ class ThoughtBridge:
                 logits = out.logits[:, -1, :].float()
                 next_id = self._sample_next(logits, temperature, top_p)
                 if next_id == eos_id or (next_id in newline_ids and len(generated) > 0):
+                    hit_limit = False
                     break
                 generated.append(next_id)
                 next_t = torch.tensor([[next_id]], dtype=torch.long, device=self.device)
                 cur_embeds = emb_layer(next_t)
             text = self.tokenizer.decode(generated, skip_special_tokens=True)
-            return text.split("\n", 1)[0].strip()
+            return _trim_incomplete_tail(text, hit_limit)
 
     def respond_turn(self, core, sid: str, user_text: str, adapter, *, history=()):
         """Run one synchronous SocialCore turn; call LLM ONLY when speech gate opens."""
@@ -650,8 +749,16 @@ class ThoughtBridge:
         decision = core.process(obs)
         if not decision.allow_speech:
             return decision, ""
+        mode = getattr(self, "mode", "legacy")
+        if mode == "drive":
+            packet = build_drive_thought_packet(core, sid, decision)
+            text = self.generate(packet, user_text, history=history)
+            if text:
+                plan = core.build_speech_plan(sid, decision)
+                core.record_speech(sid, plan, text)
+            return decision, text
         plan = core.build_speech_plan(sid, decision)
-        if getattr(self, "mode", "legacy") == "stream":
+        if mode == "stream":
             packet = build_brain_thought_packet(core, sid, plan)
             text = self.generate(packet, user_text, history=history)
         else:
@@ -680,9 +787,10 @@ class ThoughtBridge:
                 "lora_modules": self.lora_modules,
             }
         else:
+            ver = 29 if self.mode == "drive" else 28
             meta = {
-                "version": 28,
-                "mode": "stream",
+                "version": ver,
+                "mode": self.mode,
                 "base_model": self.model_name,
                 "d_thought": self.d_thought,
                 "d_brain": self.d_brain,
@@ -710,6 +818,8 @@ class ThoughtBridge:
             mode = "legacy"
         elif ver == 28:
             mode = meta.get("mode", "stream")
+        elif ver == 29:
+            mode = meta.get("mode", "drive")
         else:
             raise ValueError("unsupported ThoughtBridge version")
         bridge = cls(

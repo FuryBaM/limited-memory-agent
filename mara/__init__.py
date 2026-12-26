@@ -20,9 +20,11 @@ from .thought import (
     BrainThoughtPacket,
     D_BRAIN_TOKEN,
     D_THOUGHT,
+    DriveThoughtPacket,
     MAX_BRAIN_TOKENS,
     ThoughtPacket,
     build_brain_thought_packet,
+    build_drive_thought_packet,
     build_thought_packet,
     build_thought_vector,
 )
