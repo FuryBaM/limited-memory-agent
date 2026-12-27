@@ -1,6 +1,8 @@
 """V36 optional Torch adapter. Train on synthetic plans, never on chat history."""
 import random
 from pathlib import Path
+from hashlib import sha256
+import json
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -15,7 +17,7 @@ def examples(count, seed):
 
     def word():
         return "".join(rng.choice("бвгдклмнпрстф") + rng.choice("аеоуи")
-                       for _ in range(rng.randint(2, 4))).capitalize()
+                       for _ in range(rng.randint(3, 4))).capitalize()
 
     for i in range(count):
         subject, answer = word(), word()
@@ -37,6 +39,11 @@ class Voice36:
         emb = self.model.get_input_embeddings().weight
         self.vocab, width = emb.shape
         self.scale = float(emb.detach().float().std())
+        # Same vocabulary size alone does not imply the same BPE or embedding space.
+        digest = sha256(emb.detach().float().cpu().contiguous().numpy().tobytes())
+        for i in range(self.vocab):
+            digest.update(json.dumps(list(self.tok._id_to_bytes.get(i, b""))).encode())
+        self.fingerprint = digest.hexdigest()
         if any(p.requires_grad for p in self.model.parameters()):
             raise ValueError("V36 requires frozen native MaraVoice")
         self.layers = nn.ModuleDict({
@@ -139,9 +146,14 @@ class Voice36:
 
     def save(self, path):
         from safetensors.torch import save_file
-        save_file(self.layers.state_dict(), str(path), metadata={"version": "36"})
+        save_file(self.layers.state_dict(), str(path), metadata={"version": "36", "voice": self.fingerprint})
 
     def load(self, path):
+        from safetensors import safe_open
         from safetensors.torch import load_file
+        with safe_open(str(path), framework="pt") as f:
+            meta = f.metadata() or {}
+            if meta.get("version") != "36" or meta.get("voice") != self.fingerprint:
+                raise ValueError("V36 adapter does not match voice embeddings or tokenizer")
         self.layers.load_state_dict(load_file(str(Path(path))))
         return self
