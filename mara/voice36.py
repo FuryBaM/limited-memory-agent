@@ -40,7 +40,7 @@ class Voice36:
         self.vocab, width = emb.shape
         self.scale = float(emb.detach().float().std())
         # Same vocabulary size alone does not imply the same BPE or embedding space.
-        digest = sha256(emb.detach().float().cpu().contiguous().numpy().tobytes())
+        digest = sha256(emb.detach().cpu().half().contiguous().numpy().tobytes())
         for i in range(self.vocab):
             digest.update(json.dumps(list(self.tok._id_to_bytes.get(i, b""))).encode())
         self.fingerprint = digest.hexdigest()
