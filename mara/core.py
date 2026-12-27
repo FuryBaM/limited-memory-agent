@@ -18,6 +18,7 @@ from .metabolism import MetabolicConfig, MetabolicPlasticity, MetabolicReport
 from .tactics import SpeakerTactics
 from .signals import AXES, ChannelState, read_signal
 from .outcome import Baseline
+from .emission import Competition
 from .regulation import SelfRegulation, Controls
 
 
@@ -79,7 +80,7 @@ class SocialCore:
     def energy(self):
         return self.field.energy
 
-    def tick_idle(self, renderer=None):
+    def tick_idle(self, renderer=None, *, initiative=True):
         """Advance one silent step. No clock, threads or incoming observation."""
         from .working import age
         age(self.memory)
@@ -109,7 +110,7 @@ class SocialCore:
                 self._close_initiative(-idle.COST, 'ignored')
                 return idle.IdleResult(target_id=sid, prev_delta=-idle.COST, delta_reason='ignored')
             return idle.IdleResult()
-        if state.cooldown or reg.stress != 'calm' or self.energy < .7:
+        if not initiative or state.cooldown or reg.stress != 'calm' or self.energy < .7:
             return idle.IdleResult()
         threshold, sid = idle.target(self.memory.speakers, self.speaker_tactics, reg)
         if sid is None:
@@ -315,7 +316,9 @@ class SocialCore:
         if speaker and not speaker.locked and observation.channel != "feedback":
             if meaning.roles:
                 result = layer.semantic.recall(sid, meaning.cue, meaning.roles)
-            elif not self.field.frozen and decision.intent != "refuse" and (attention is None or not speaker.cold):
+            elif (not self.field.frozen and decision.intent != "refuse"
+                  and (attention is None or not speaker.cold)
+                  and (not isinstance(attention, Competition) or attention.receptive)):
                 result = layer.semantic.learn(sid, meaning, decision.trust_level, layer)
         return decision, result
 
@@ -617,6 +620,18 @@ class SocialCore:
             m.update(sid,nodes,b,h)
         if o.channel == 'feedback':
             return impulse('SILENCE', 'none', s.trust, ['feedback'])
+        if isinstance(evidence, Competition):
+            # No scripted probe, refusal, reply selector or speech planner.
+            # Keep the existing trust, quarantine and resource boundaries.
+            if s.cold or s.trust < .70 or (supported > .70 and risk > .60) or (
+                    gain*s.trust - 2*risk <= .1 and risk >= .15):
+                return impulse("SILENCE", "none", s.trust, reasons)
+            trace = evidence.choose(self.field, signal, sid, tokens, s.trust, risk,
+                                    s.surprise, cost_scale)
+            s.pending_turn = replace(trace, trial=trial)
+            if not evidence.output:
+                return impulse("SILENCE", "none", s.trust, reasons)
+            return impulse("ACT", "reply", s.trust, reasons)
         if s.cold:
             if safe and s.streak>=3 and s.trust>=.4 and (signal is None or self.energy>=EFFORT['brush_off']):
                 return impulse('PROBE','probe',s.trust,['cold','safe_streak'],['safe_streak>=6'])
