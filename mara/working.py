@@ -17,9 +17,16 @@ class Frame:
     previous: str = ""
     forecast: str = ""
     support: float = 0.
+    history: tuple = ()
+    emitted: str = ""
 
     def __post_init__(self):
         unit(self.support)
+        if (type(self.history) is not tuple or len(self.history) > 6
+                or any(type(event) is not str or len(event) != 34 or event[0] not in "123"
+                       or event[1] not in "xa" for event in self.history)
+                or type(self.emitted) is not str or (self.emitted and len(self.emitted) != 32)):
+            raise ValueError("invalid event history")
         if self.forecast:
             identity(self.forecast)
         if bool(self.forecast) != bool(self.support):
@@ -44,11 +51,13 @@ class Frame:
 
     @classmethod
     def load(cls, data):
-        if type(data) is not dict or set(data) - {"previous", "forecast", "support"} != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
+        if type(data) is not dict or set(data) - {"previous", "forecast", "support", "history", "emitted"} != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
             raise ValueError("invalid working context")
         if any(type(data[k]) is not list for k in ("alternatives", "remaining")):
             raise ValueError("invalid choices")
-        return cls(**{**data, "alternatives": tuple(data["alternatives"]),
+        if "history" in data and type(data["history"]) is not list:
+            raise ValueError("invalid history")
+        return cls(**{**data, "history": tuple(data.get("history", ())), "alternatives": tuple(data["alternatives"]),
                       "remaining": tuple(data["remaining"])})
 
 
