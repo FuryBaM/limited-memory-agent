@@ -31,6 +31,10 @@ def examples(count, seed):
 
 class Voice36:
     """Frozen native LM + separate learned semantic prefix and pointer readout."""
+    version = "36"
+    read_width = 96
+    training_plans = staticmethod(examples)
+
     def __init__(self, bridge):
         self.model = bridge.model
         self.model.eval()
@@ -49,8 +53,8 @@ class Voice36:
         self.layers = nn.ModuleDict({
             "role": nn.Linear(3, width * 3),
             "slots": nn.Embedding(4, width),
-            "read": nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 96), nn.GELU(),
-                                  nn.Linear(96, self.vocab + 2)),
+            "read": nn.Sequential(nn.LayerNorm(width), nn.Linear(width, self.read_width), nn.GELU(),
+                                  nn.Linear(self.read_width, self.vocab + 2)),
         }).to(self.device)
 
     def actions(self, plan):
@@ -63,19 +67,22 @@ class Voice36:
             ids.extend(self.tok.encode(part) if isinstance(part, str) else [self.vocab + part])
         return ids + [self.tok.eos_token_id]
 
+    def features(self, plan):
+        return [plan.role == "holder", plan.role == "city", plan.confidence]
+
     def prefix(self, plans):
-        features = torch.tensor([[p.role == "holder", p.role == "city", p.confidence]
-                                 for p in plans], device=self.device, dtype=torch.float32)
+        features = torch.tensor([self.features(p) for p in plans],
+                                device=self.device, dtype=torch.float32)
         role = self.layers["role"](features).reshape(len(plans), 3, -1) * self.scale
         parts = [role]
         embed = self.model.get_input_embeddings()
         for i, attr in enumerate(("subject", "answer")):
             sequences = [self.tok.encode(getattr(p, attr)) for p in plans]
             # A fixed-width pooled slot avoids dependence on other batch lengths.
-            ids = nn.utils.rnn.pad_sequence([torch.tensor(x) for x in sequences],
+            ids = nn.utils.rnn.pad_sequence([torch.tensor(x or [-1], dtype=torch.long) for x in sequences],
                                            batch_first=True, padding_value=-1).to(self.device)
             pooled = embed(ids.clamp_min(0)).float().masked_fill((ids < 0).unsqueeze(-1), 0).sum(1)
-            pooled = pooled / (ids >= 0).sum(1, keepdim=True).sqrt()
+            pooled = pooled / (ids >= 0).sum(1, keepdim=True).clamp_min(1).sqrt()
             parts.append((pooled + self.layers["slots"].weight[i] * self.scale).unsqueeze(1))
         return torch.cat(parts, dim=1)
 
@@ -90,7 +97,10 @@ class Voice36:
         start = prefix.shape[1] - 1
         hidden = out.hidden_states[-1][:, start:].float()
         base = F.pad(out.logits[:, start:].float(), (0, 2))
-        return base + self.layers["read"](hidden)
+        return base + self.readout(plans, hidden)
+
+    def readout(self, plans, hidden):
+        return self.layers["read"](hidden)
 
     def loss(self, plans):
         target = nn.utils.rnn.pad_sequence([torch.tensor(self.actions(p)) for p in plans],
@@ -106,6 +116,9 @@ class Voice36:
         for _ in range(40):
             ids = torch.tensor([previous], device=self.device, dtype=torch.long)
             logits = self.logits([plan], ids)[0, -1]
+            for offset, key in enumerate(("subject", "answer")):
+                if not getattr(plan, key):
+                    logits[self.vocab + offset] = -torch.inf
             index = int((logits if copy else logits[:self.vocab]).argmax())
             if index == self.tok.eos_token_id:
                 break
@@ -122,8 +135,8 @@ class Voice36:
         if steps < 1 or batch < 1:
             raise ValueError("positive training budget required")
         rng = random.Random(seed)
-        plans = list(examples(batch * steps, seed))
-        validation = list(examples(16, seed + 1))
+        plans = list(self.training_plans(batch * steps, seed))
+        validation = list(self.training_plans(16, seed + 1))
         rng.shuffle(plans)
         opt = torch.optim.AdamW(self.layers.parameters(), lr=.003)
         history, best, best_state = [], float("inf"), None
@@ -137,7 +150,7 @@ class Voice36:
                 with torch.no_grad():
                     val = float(self.loss(validation))
                 history.append(dict(step=step, train=float(loss.detach()), validation=val))
-                print("V36", history[-1], flush=True)
+                print("V" + self.version, history[-1], flush=True)
                 if val < best:
                     best = val
                     best_state = {k: v.detach().clone() for k,v in self.layers.state_dict().items()}
@@ -146,14 +159,14 @@ class Voice36:
 
     def save(self, path):
         from safetensors.torch import save_file
-        save_file(self.layers.state_dict(), str(path), metadata={"version": "36", "voice": self.fingerprint})
+        save_file(self.layers.state_dict(), str(path), metadata={"version": self.version, "voice": self.fingerprint})
 
     def load(self, path):
         from safetensors import safe_open
         from safetensors.torch import load_file
         with safe_open(str(path), framework="pt") as f:
             meta = f.metadata() or {}
-            if meta.get("version") != "36" or meta.get("voice") != self.fingerprint:
-                raise ValueError("V36 adapter does not match voice embeddings or tokenizer")
+            if meta.get("version") != self.version or meta.get("voice") != self.fingerprint:
+                raise ValueError("Adapter version, voice embeddings or tokenizer mismatch")
         self.layers.load_state_dict(load_file(str(Path(path))))
         return self

@@ -44,7 +44,7 @@ class Speech:
 def articulate(decision, recall, adapter=None):
     if not decision.allow_speech or decision.mode in ("SILENCE", "QUARANTINE"):
         return Speech("", "closed")
-    if decision.intent != "reply":
+    if decision.mode != "ACT" or decision.intent != "reply":
         return Speech("", "other_intent")
     plan = make_plan(recall)
     if plan is None:
@@ -65,7 +65,11 @@ def chat36(core, bridge, adapter, sid, text, history):
     speech = articulate(decision, recall, adapter)
     # Unsupported topics follow V35. A recognized question with no evidence
     # must not reach unconstrained factual generation.
-    if decision.allow_speech and (not recall.steps or decision.intent != "reply"):
+    if decision.intent != "reply" or decision.mode != "ACT":
+        from .dialogue37 import gate, realize, ThoughtPlan
+        role = gate(decision)
+        speech = realize(ThoughtPlan(role) if role else None)
+    elif decision.allow_speech and not recall.steps:
         speech = Speech(speak(core, sid, text, bridge, decision, recall, history,
                               grounded=False), "dialogue")
     if speech.text:

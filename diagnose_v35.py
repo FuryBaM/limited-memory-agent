@@ -22,7 +22,7 @@ def restore(path):
     return SocialCore.load(path, backend="py")
 
 
-def probe(source, questions, expected, bridge):
+def probe(source, questions, expected, bridge, *, legacy_speech=True):
     results = []
     for text, target in zip(questions, expected):
         c = source() if callable(source) else restore(source)
@@ -30,7 +30,9 @@ def probe(source, questions, expected, bridge):
         row = dict(question=text, expected=target, **asdict(recall),
                    correct=recall.answer == target, energy=c.energy, mode=decision.mode,
                    intent=decision.intent, allow=decision.allow_speech)
-        if bridge and decision.allow_speech:
+        if not legacy_speech:
+            row["trust"] = decision.trust_level
+        if legacy_speech and bridge and decision.allow_speech:
             row["raw"] = speak(c, SID, text, bridge, decision, recall, grounded=False)
             row["with_recall"] = speak(c, SID, text, bridge, decision, recall)
             row["hint_sent"] = bool(recall.answer and decision.intent == "reply")
@@ -38,7 +40,7 @@ def probe(source, questions, expected, bridge):
     return results
 
 
-def world(case, owner, bridge=None):
+def world(case, owner, bridge=None, *, legacy_speech=True):
     names, locations, cities, item, genitive = case
     questions = (f"Кто хранит {item}?", f"В каком городе живёт хранитель {genitive}?")
     places = " ".join(f"{name} живёт в {city}." for name, city in zip(names, locations))
@@ -60,7 +62,7 @@ def world(case, owner, bridge=None):
             c.save(path)
             expected = (None, None) if person is None else (names[person], cities[person])
             source = replay if label in ("before", "direct", "distracted") else path
-            stages[label] = probe(source, questions, expected, bridge)
+            stages[label] = probe(source, questions, expected, bridge, legacy_speech=legacy_speech)
 
         check("before", None)
         for index, text in enumerate(observations):
@@ -77,7 +79,7 @@ def world(case, owner, bridge=None):
         blank.associative.semantic.rows.clear()
         ablated = Path(tmp) / "ablated.json"
         blank.save(ablated)
-        stages["no_memory"] = probe(ablated, questions, (None, None), bridge)
+        stages["no_memory"] = probe(ablated, questions, (None, None), bridge, legacy_speech=legacy_speech)
         for _ in range(6):
             c.tick_idle()
         check("idle", owner)
@@ -91,8 +93,8 @@ def world(case, owner, bridge=None):
                     used=len(c.associative), capacity=c.associative.capacity)
 
 
-def run(bridge=None):
-    worlds = [world(case, i, bridge) for case in CASES for i in range(2)]
+def run(bridge=None, *, legacy_speech=True):
+    worlds = [world(case, i, bridge, legacy_speech=legacy_speech) for case in CASES for i in range(2)]
     scores = {}
     for stage in worlds[0]["stages"]:
         rows = [r for w in worlds for r in w["stages"][stage]]
