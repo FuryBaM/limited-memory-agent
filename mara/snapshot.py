@@ -41,6 +41,8 @@ def pack(core, *, tensor_manifest=False):
                 speakers={sid: {f.name: getattr(s, f.name) for f in fields(Speaker)
                                 if f.name not in CONTACT_FIELDS and f.name not in ('pending', 'pending_turn', 'recent_replies', 'contact')} for sid, s in m.speakers.items()},
                 fast=layer(m.fast), archive=layer(m.archive))
+    if m.working:
+        data["working_v38"] = {sid: asdict(frame) for sid, frame in m.working.items()}
     data['field'] = dict(seed=field.seed, frozen=field.frozen, plastic_frozen=field.plastic_frozen, parameters=[
         [context, action, asdict(param)]
         for table in (field.active, field.plastic)
@@ -136,6 +138,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
     version = data['version']
     integer(version, 11, VERSION)
     extra = {'field'} if version >= 13 else set()
+    if "working_v38" in data:
+        extra.add("working_v38")
     if 'synaptic' in data:
         extra.add('synaptic')
     if 'associative' in data:
@@ -175,7 +179,9 @@ def restore(cls, data, backend='auto', *, tensors=None):
     integer(data['limit'], 1, 200)
     integer(data['clock'])
     require(type(data['speakers']) is dict)
-    used = SPEECH_RESERVE + 2 * len(data['speakers'])
+    working = data.get("working_v38", {})
+    require(type(working) is dict and working.keys() <= data["speakers"].keys())
+    used = SPEECH_RESERVE + 2 * len(data["speakers"]) + len(working)
     for key in ('seeds', 'fast', 'archive'):
         require(type(data[key]) is list)
         used += len(data[key])
@@ -224,6 +230,11 @@ def restore(cls, data, backend='auto', *, tensors=None):
         integer(s.streak, 0, s.turns)
         require(type(s.locked) is bool and type(s.cold) is bool and (not s.locked or s.cold))
         m.speakers[sid] = s
+    if working:
+        from .working import Frame
+        for sid, raw in working.items():
+            require(not m.speakers[sid].locked and not m.speakers[sid].cold)
+            m.working[sid] = Frame.load(raw)
     require(sum(s.turns for s in m.speakers.values()) == m.clock)
     for key, table in [('fast', m.fast), ('archive', m.archive)]:
         for row in data[key]:
