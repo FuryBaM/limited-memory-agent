@@ -41,7 +41,7 @@ def identify(memory, sid, word):
         return "", 0.
     scores = {}
     for row in memory.rows:
-        if row.speaker != sid or row.role.startswith(PREFIX):
+        if row.speaker != sid or row.role.startswith((PREFIX, "@next41")):
             continue
         name = subject(row)
         if word.casefold() != name.casefold() and not (
@@ -61,7 +61,7 @@ def implicit_subject(memory, sid, frame):
         return ""
     scores = {}
     for row in memory.rows:
-        if row.speaker == sid and not row.role.startswith(PREFIX):
+        if row.speaker == sid and not row.role.startswith((PREFIX, "@next41")):
             name = subject(row)
             score = row.activation * row.strength
             scores[name] = max(scores.get(name, 0.), score)

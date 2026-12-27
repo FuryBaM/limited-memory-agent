@@ -14,15 +14,16 @@ class Frame:
     alternatives: tuple = ()
     ttl: int = TTL
     remaining: tuple = ()
+    previous: str = ""
 
     def __post_init__(self):
         if type(self.ttl) is not int or not 1 <= self.ttl <= TTL:
             raise ValueError("invalid working lifetime")
-        if not (self.focus or self.role) or bool(self.role) != bool(self.cue):
+        if not (self.focus or self.role or self.previous) or bool(self.role) != bool(self.cue):
             raise ValueError("incomplete working context")
         if type(self.alternatives) is not tuple or len(self.alternatives) > 4:
             raise ValueError("invalid alternatives")
-        for text in (self.focus, self.role, self.cue):
+        for text in (self.focus, self.role, self.cue, self.previous):
             if text != "":
                 identity(text)
         if type(self.remaining) is not tuple or len(self.remaining) > 3:
@@ -36,7 +37,7 @@ class Frame:
 
     @classmethod
     def load(cls, data):
-        if type(data) is not dict or set(data) != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
+        if type(data) is not dict or set(data) - {"previous"} != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
             raise ValueError("invalid working context")
         if any(type(data[k]) is not list for k in ("alternatives", "remaining")):
             raise ValueError("invalid choices")
