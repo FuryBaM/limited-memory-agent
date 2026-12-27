@@ -83,6 +83,9 @@ class SocialCore:
         """Advance one silent step. No clock, threads or incoming observation."""
         from .working import age
         age(self.memory)
+        if not self.field.frozen and not self.associative.frozen:
+            for row in self.associative.semantic.rows:
+                row.activation *= .8
         state = self.idle
         state.ticks += 1
         self.synaptic.decay()
@@ -272,6 +275,9 @@ class SocialCore:
     def new_session(self,speaker_id):
         identity(speaker_id)
         self.memory.working.pop(speaker_id, None)
+        for row in self.associative.semantic.rows:
+            if row.speaker == speaker_id:
+                row.activation = 0.
         self._last_cue.pop(speaker_id, None)
         s = self.memory.speakers[speaker_id]
         s.pending = None
@@ -290,7 +296,7 @@ class SocialCore:
             return 0
         return self.associative.semantic.consolidate()
 
-    def process_meaning(self, observation, meaning, *, contextual=False):
+    def process_meaning(self, observation, meaning, *, contextual=False, attention=None):
         """V35. Evaluate the normal gate, then retrieve or learn before speech."""
         from .semantic import Recall
         sid = observation.speaker_id
@@ -302,14 +308,14 @@ class SocialCore:
             elif meaning.observations:
                 from .working import prediction
                 evidence = prediction(semantics, sid, meaning)
-        decision = self._process(observation, evidence)
+        decision = self._process(observation, attention if attention is not None else evidence)
         layer = self.associative
         speaker = self.memory.speakers.get(sid)
         result = Recall()
         if speaker and not speaker.locked and observation.channel != "feedback":
             if meaning.roles:
                 result = layer.semantic.recall(sid, meaning.cue, meaning.roles)
-            elif not self.field.frozen and decision.intent != "refuse":
+            elif not self.field.frozen and decision.intent != "refuse" and (attention is None or not speaker.cold):
                 result = layer.semantic.learn(sid, meaning, decision.trust_level, layer)
         return decision, result
 
@@ -637,6 +643,12 @@ class SocialCore:
         if not active and signal is None:
             return impulse('ACT','unknown',s.trust,['no_evidence'],['supported_feature'])
         if signal is not None:
+            from .attention import Evidence
+            if isinstance(evidence, Evidence):
+                pressure = max((cell.harm for (axis, value), cell in active
+                                if axis in ("pressure", "coercion") or
+                                (axis == "intent" and value in ("pressure", "coercion"))), default=0.)
+                evidence = replace(evidence, pressure=pressure)
             votes = None if s.channel_only else self.speaker_tactics.votes(sid)
             s.pending_turn = self.field.choose_signal(
                 signal, s.trust, h, s.surprise, tokens=tokens, sid=sid,
