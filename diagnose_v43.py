@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from diagnose_v42 import CASES, randomized, session
+from runpy import run_path
 from mara.dialogue43 import Core43
 from mara.expectation import Kernel, Memory
 from mara.metabolism import MetabolicConfig
@@ -42,10 +42,13 @@ def evaluate():
     for label, y in (("agreement", 1.), ("conflict", -1.)):
         f = kernel.expect([1.], [Memory((1.,), (v,), 1., 8.) for v in (1., y)])
         rivalry[label] = asdict(f)
-    transfer = {name: session(Core43, prompts)[-1]["text"] == expected
-                for name, prompts, expected in CASES}
+    # Older Kaggle launchers reload mara but leave diagnose_v42 cached.
+    # Bind the comparison helpers to this checkout and this class generation.
+    baseline = run_path(str(Path(__file__).with_name("diagnose_v42.py")))
+    transfer = {name: baseline["session"](Core43, prompts)[-1]["text"] == expected
+                for name, prompts, expected in baseline["CASES"]}
     return dict(version=43, constants=asdict(kernel), facts=facts, sequence=sequence,
-                transfer=transfer, randomized=randomized(Core43),
+                transfer=transfer, randomized=baseline["randomized"](Core43),
                 stages=stages, similarity=similarity, rivalry=rivalry)
 
 
