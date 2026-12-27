@@ -2,7 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import Mock
 
 from build_v38_notebook import notebook, ROOT
@@ -140,7 +140,7 @@ class WorkingTests(TestCase):
         self.assertEqual(parse("Что исследует мой дрон?").meaning.roles, ("name", "verb:исследует"))
         self.assertFalse(parse("Он не умеет читать.").relative)
 
-    @unittest.skipUnless(importlib.util.find_spec("torch"), "optional native voice")
+    @skipUnless(importlib.util.find_spec("torch"), "optional native voice")
     def test_adapter_covers_every_role(self):
         from mara.voice38 import Voice38
         roles = [p.role for p in Voice38.training_plans(len(Voice38.roles), 38)]
