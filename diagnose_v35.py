@@ -81,7 +81,7 @@ def world(case, owner, bridge=None):
         for _ in range(6):
             c.tick_idle()
         check("idle", owner)
-        consolidated = c.associative.semantic.consolidate()
+        consolidated = c.consolidate_meanings()
         check("consolidated", owner)
         text = f"Теперь {item} хранит {names[1-owner]}."
         _, update = think(c, SID, text, bridge)

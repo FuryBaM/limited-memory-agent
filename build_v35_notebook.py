@@ -51,12 +51,17 @@ from IPython.display import FileLink, display
 print("Скачайте из Output", out)
 display(FileLink(out.name if out.parent == Path.cwd() else str(out)))
 """),
-        cell("markdown", "## Свой диалог · Запускайте ask в следующих ячейках. Здесь отдельное ядро."),
+        cell("markdown", "## Свой диалог · Запускайте ask и rest() в следующих ячейках. Здесь отдельное ядро."),
         cell("code", '''
 from mara.dialogue35 import chat, fresh35
 bridge = load_bridge(bridge_dir, voice) if "voice" in report else None
 chat_core = fresh35()
 histories = {}
+
+def rest():
+    for _ in range(6):
+        chat_core.tick_idle()
+    print("Закреплено связей", chat_core.consolidate_meanings())
 
 def ask(text, sid="Я"):
     d, recall, reply = chat(chat_core, bridge, sid, text, histories.setdefault(sid, []))

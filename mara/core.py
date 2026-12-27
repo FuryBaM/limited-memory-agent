@@ -282,6 +282,11 @@ class SocialCore:
         self.metabolism.on_new_session(speaker_id, was_locked)
         return s.trust if s.contact is None else s.contact
 
+    def consolidate_meanings(self):
+        if self.field.frozen or self.associative.frozen:
+            return 0
+        return self.associative.semantic.consolidate()
+
     def process_meaning(self, observation, meaning):
         """V35. Evaluate the normal gate, then retrieve or learn before speech."""
         from .semantic import Recall

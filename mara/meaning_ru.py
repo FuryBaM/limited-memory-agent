@@ -24,7 +24,8 @@ def city_name(word):
 
 
 def extract_meaning(text):
-    text = " ".join(text.casefold().replace("ё", "е").split())
+    original = " ".join(text.split())
+    text = original.casefold().replace("ё", "е")
     if "?" in text or text.startswith(("кто ", "где ", "в каком городе ", "у кого ")):
         text = text.rstrip("?.!")
         prefix = r"(?:где|в каком городе) (?:живет|проживает)"
@@ -40,7 +41,8 @@ def extract_meaning(text):
         return Meaning()
     revision = bool(re.search(r"\b(?:теперь|изменение|исправление|отныне)\b", text))
     facts = []
-    for phrase in re.split(r"[.!;]", text):
+    for raw in re.split(r"[.!;]", original):
+        phrase = raw.casefold().replace("ё", "е")
         phrase = re.sub(r"^(?:теперь|отныне|исправление|изменение)[:,]? ", "", phrase.strip())
         if set(phrase.split()) & {"не", "ли", "если", "возможно", "может", "наверное"}:
             continue
@@ -51,7 +53,8 @@ def extract_meaning(text):
         match = re.fullmatch(rf"({OBJECT}) (?:хранит|держит) ({OBJECT})", phrase)
         if match:
             obj, person = match.groups()
-            if " " in person and " " not in obj:
+            # For two single nouns, use the spelling of the final proper name.
+            if " " not in obj and (" " in person or raw.strip().split()[-1][0].islower()):
                 obj, person = person, obj
             if " " not in person:
                 facts.append(("holder", object_key(obj), person.capitalize()))
