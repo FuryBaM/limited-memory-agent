@@ -13,6 +13,7 @@ class Frame:
     cue: str = ""
     alternatives: tuple = ()
     ttl: int = TTL
+    remaining: tuple = ()
 
     def __post_init__(self):
         if type(self.ttl) is not int or not 1 <= self.ttl <= TTL:
@@ -24,18 +25,23 @@ class Frame:
         for text in (self.focus, self.role, self.cue):
             if text != "":
                 identity(text)
-        for text in self.alternatives:
+        if type(self.remaining) is not tuple or len(self.remaining) > 3:
+            raise ValueError("invalid continuation")
+        if self.remaining and not self.role:
+            raise ValueError("continuation without question")
+        for text in self.alternatives + self.remaining:
             identity(text)
         if self.alternatives and not self.role:
             raise ValueError("missing question")
 
     @classmethod
     def load(cls, data):
-        if type(data) is not dict or set(data) != {"focus", "role", "cue", "alternatives", "ttl"}:
+        if type(data) is not dict or set(data) != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
             raise ValueError("invalid working context")
-        if type(data["alternatives"]) is not list:
+        if any(type(data[k]) is not list for k in ("alternatives", "remaining")):
             raise ValueError("invalid choices")
-        return cls(**{**data, "alternatives": tuple(data["alternatives"])})
+        return cls(**{**data, "alternatives": tuple(data["alternatives"]),
+                      "remaining": tuple(data["remaining"])})
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +49,7 @@ class Fragment:
     meaning: Meaning = Meaning()
     introduction: str = ""
     short: str = ""
+    question: bool = False
     # Unresolved observation: role, value. No assumed subject.
     relative: tuple = ()
 
@@ -76,11 +83,14 @@ def prediction(memory, sid, meaning):
     return max(errors, default=0.)
 
 
-def gap(recall):
+def gap(recall, path=()):
     if recall.answer or not recall.steps:
         return None
     role, cue, ranking = recall.steps[-1]
-    return Frame(role=role, cue=cue, alternatives=tuple(x for x, _ in ranking[:4]))
+    remaining = tuple(path[len(recall.steps):])
+    if len(remaining) > 3:
+        return None
+    return Frame(role=role, cue=cue, remaining=remaining, alternatives=tuple(x for x, _ in ranking[:4]))
 
 
 def remember(memory, sid, frame):

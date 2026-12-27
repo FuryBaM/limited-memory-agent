@@ -32,7 +32,7 @@ def parse(text):
                 return Fragment(Meaning(revision=parsed.revision), relative=(role, value))
         return Fragment(parsed)
     if "?" in text or STOP.intersection(phrase.split()):
-        return Fragment()
+        return Fragment(question="?" in text)
     if m := re.fullmatch(rf"(теперь )?({WORD}) ({VERB}) ({WORD})", phrase):
         subject, verb, value = m[2], m[3], m[4]
         if verb in {"живет", "живёт", "хранит", "держит"}:

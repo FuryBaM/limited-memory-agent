@@ -2,13 +2,13 @@
 from dataclasses import dataclass
 import re
 from .articulation import Speech
-from .dialogue35 import think
+from .dialogue35 import observe_text
 from .dialogue37 import gate, plan_for, realize, transition
 from .fragments_ru import parse
 from .semantic import Recall
 from .working import Frame, gap, prediction, remember, resolve
 
-EXTRA = {"ask_name": "Как зовут?", "named": "Имя — {answer}.",
+EXTRA = {"ask_name": "Как зовут?", "ask_holder": "Кто хранитель?", "named": "Имя — {answer}.",
          "predicate": "{subject} {answer}."}
 
 
@@ -23,7 +23,7 @@ class ContextPlan:
         word = r"[А-Яа-яЁё-]{1,32}"
         if not 0 <= self.confidence <= 1 or self.role not in EXTRA:
             raise ValueError("invalid role")
-        if self.role == "ask_name":
+        if self.role in ("ask_name", "ask_holder"):
             if self.subject or self.answer or self.confidence:
                 raise ValueError("private question")
         elif self.role == "named":
@@ -59,13 +59,22 @@ def project(decision, recall, core, event):
 
 
 def chat38(core, bridge, adapter, sid, text, *, context=True):
-    fragment = parse(text)
+    observation = observe_text(core, sid, text, bridge, structural_evidence=True)
+    return process_fragment(core, observation, parse(text), adapter, context=context)
+
+
+def process_fragment(core, observation, fragment, adapter=None, *, context=True):
+    """Structured turn interface. No raw utterance or language model required."""
+    if observation.channel != "query":
+        raise ValueError("use core.process for feedback and passive observations")
+    sid = observation.speaker_id
     frame = core.memory.working.get(sid) if context else None
     meaning = resolve(fragment, frame)
     memory = core.associative.semantic
     before = [memory.recall(sid, cue, (role,)) for role, cue, _ in meaning.observations]
     error = prediction(memory, sid, meaning)
-    decision, recall = think(core, sid, text, bridge, structural_evidence=True, meaning=meaning, contextual=True)
+    decision, recall = core.process_meaning(observation, meaning, contextual=True)
+    path = meaning.roles
     event = None
     pending = None
     focus = ""
@@ -83,19 +92,25 @@ def chat38(core, bridge, adapter, sid, text, *, context=True):
                 if frame and frame.alternatives and fragment.short:
                     event = "revised"
                 focus = value if role in ("name", "holder") else cue
-        elif fragment.relative or ("?" in text and not meaning.roles):
+                if frame and frame.remaining and fragment.short:
+                    # Resume only after the missing link was actually confirmed.
+                    path = frame.remaining
+                    recall = memory.recall(sid, value, path)
+        elif fragment.relative or (fragment.question and not meaning.roles):
             event = "unknown"
         if recall.steps:
-            pending = gap(recall)
+            pending = gap(recall, path)
             if recall.answer:
                 role, cue, _ = recall.steps[-1]
                 focus = recall.answer if role in ("holder", "name") else cue
     plan = project(decision, recall, core, event)
-    if plan and plan.role == "curious" and pending and pending.role == "name":
-        plan = ContextPlan("ask_name")
+    if plan and plan.role == "curious" and pending:
+        question = {"name": "ask_name", "holder": "ask_holder"}.get(pending.role)
+        if question:
+            plan = ContextPlan(question)
     # An unanswered slot is committed only for a question we can actually ask.
     if context and plan and gate(decision) == "reply":
-        if pending and plan.role in ("ask_name", "curious", "conflict"):
+        if pending and plan.role in ("ask_name", "ask_holder", "curious", "conflict"):
             if not remember(core.memory, sid, pending):
                 plan = project(decision, Recall(), core, "unknown")
         elif focus:
