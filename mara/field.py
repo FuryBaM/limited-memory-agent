@@ -280,11 +280,14 @@ class PlasticField:
         self.energy_sum += self.energy
 
     def choose_signal(self, signal, trust, risk, surprise, protected=False, *, tokens=(), sid=None, controls=Controls(), distance=0., tactics=None, action_cost_scale=1., evidence=0.):
+        from .attention import Evidence
+        attentive = isinstance(evidence, Evidence)
         parts = projections(signal, self.energy, trust)
         votes = {}
         candidates = (('engage', .38), ('brush_off', .10), ('silence', .02))
         if tokens:
-            candidates = (('pushback', .10), *candidates)
+            if not attentive or evidence.pressure > 0:
+                candidates = (('pushback', .10), *candidates)
             personal = (*signal, digest(sid), self.assoc_band)
         if protected:
             candidates = (('refuse', .38),)
@@ -338,7 +341,10 @@ class PlasticField:
                 score += tactics.get(action, 0.)
             if action == "engage" and evidence and not protected:
                 # Intrinsic benefit competes with learned preferences and energy cost.
-                score += .55 * evidence * trust * self.energy * max(0., 1 - 2*risk)
+                if attentive:
+                    score += evidence.utility(trust, self.energy, risk)
+                else:
+                    score += .55 * evidence * trust * self.energy * max(0., 1 - 2*risk)
             votes[action] = score, tuple(keys), initial, max(votes_by_zone, key=votes_by_zone.get)
         best = self._zones['active'].store.backend.extreme64([v[0] for v in votes.values()],True)
         action = list(votes)[best]

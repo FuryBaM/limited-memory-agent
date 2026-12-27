@@ -25,7 +25,7 @@ SCENARIOS = [
 ]
 
 
-def trial(case, bridge, adapter, context):
+def trial(case, bridge, adapter, context, *, chat=chat38):
     name, prompts, expected = case
     core = fresh35()
     rows = []
@@ -35,7 +35,7 @@ def trial(case, bridge, adapter, context):
                 path = Path(td) / "state.json"
                 core.save(path)
                 core = SocialCore.load(path, backend="py")
-        d, plan, speech, error = chat38(core, bridge, adapter, "Я", prompt, context=context)
+        d, plan, speech, error = chat(core, bridge, adapter, "Я", prompt, context=context)
         frame = core.memory.working.get("Я")
         rows.append(dict(prompt=prompt, intent=d.intent, mode=d.mode, role=plan.role if plan else None,
                          source=speech.source, text=speech.text, prediction_error=error,

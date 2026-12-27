@@ -31,12 +31,14 @@ class Trace:
     strength: float
     salience: float
     pending: bool = True
+    activation: float = 0.
 
     def __post_init__(self):
         for field in (self.speaker, self.role, self.cue, self.value):
             identity(field)
         unit(self.strength)
         unit(self.salience)
+        unit(self.activation)
         if type(self.pending) is not bool:
             raise ValueError("invalid replay flag")
 

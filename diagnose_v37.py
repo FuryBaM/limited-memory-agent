@@ -106,7 +106,7 @@ def main(*, version=37, benchmark=evaluate):
     if not (args.voice or args.bridge or args.load_adapter):
         return
     import torch
-    if version == 38:
+    if version in (38, 39):
         from mara.voice38 import Voice38 as Adapter
     else:
         from mara.voice37 import Voice37 as Adapter
