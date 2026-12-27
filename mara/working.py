@@ -1,6 +1,6 @@
 """V38 bounded discourse state. No text parsing or speech generation."""
 from dataclasses import dataclass, replace
-from .contracts import identity
+from .contracts import identity, unit
 from .semantic import Meaning
 
 TTL = 6
@@ -15,8 +15,15 @@ class Frame:
     ttl: int = TTL
     remaining: tuple = ()
     previous: str = ""
+    forecast: str = ""
+    support: float = 0.
 
     def __post_init__(self):
+        unit(self.support)
+        if self.forecast:
+            identity(self.forecast)
+        if bool(self.forecast) != bool(self.support):
+            raise ValueError("invalid forecast")
         if type(self.ttl) is not int or not 1 <= self.ttl <= TTL:
             raise ValueError("invalid working lifetime")
         if not (self.focus or self.role or self.previous) or bool(self.role) != bool(self.cue):
@@ -37,7 +44,7 @@ class Frame:
 
     @classmethod
     def load(cls, data):
-        if type(data) is not dict or set(data) - {"previous"} != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
+        if type(data) is not dict or set(data) - {"previous", "forecast", "support"} != {"focus", "role", "cue", "alternatives", "ttl", "remaining"}:
             raise ValueError("invalid working context")
         if any(type(data[k]) is not list for k in ("alternatives", "remaining")):
             raise ValueError("invalid choices")

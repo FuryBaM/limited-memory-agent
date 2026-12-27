@@ -63,15 +63,15 @@ def understand(memory, sid, frame, text):
     return resolve(fragment, frame), focus
 
 
-def chat41(core, sid, text):
+def chat41(core, sid, text, *, sequence=None):
     if not isinstance(text, str) or not text.strip():
         raise ValueError("expected a non-empty utterance")
     text = " ".join(text.split())
     memory = core.associative.semantic
     frame = core.memory.working.get(sid)
     meaning, focus = understand(memory, sid, frame, text)
-    cue = digest(text.casefold())
-    contest = Competition(cue)
+    cue = digest(text.casefold()) if sequence is None else sequence.cue
+    contest = Competition(cue) if sequence is None else sequence.competition()
     recall = Recall()
     if meaning.roles:
         if meaning.roles[0].startswith(PREFIX):
@@ -83,11 +83,14 @@ def chat41(core, sid, text):
     # history to another's, or use our own generated strings as demonstrations.
     previous = frame.previous if frame else ""
     free = not (meaning.observations or meaning.roles or focus)
-    for row in memory.rows:
-        if (row.speaker, row.role, row.cue) == (sid, NEXT, cue):
-            contest.offer(row.value, row.strength)
-    if free and previous and len(text) <= 128:
-        meaning = Meaning(((NEXT, previous, text),))
+    if sequence is not None:
+        sequence.activate(contest)
+    else:
+        for row in memory.rows:
+            if (row.speaker, row.role, row.cue) == (sid, NEXT, cue):
+                contest.offer(row.value, row.strength)
+        if free and previous and len(text) <= 128:
+            meaning = Meaning(((NEXT, previous, text),))
     obs = ObservationInput(sid, features=StructuralInputAdapter().extract(text))
     decision, _ = core.process_meaning(obs, meaning, attention=contest)
     if contest.receptive:
@@ -103,8 +106,15 @@ def chat41(core, sid, text):
             focus = recall.answer if relation in ("name", "holder") else key
         if not core.field.frozen and not core.associative.frozen:
             attend(memory, sid, focus)
-        binding = replace(binding, previous=cue) if binding else Frame(focus=focus, previous=cue)
-        remember(core.memory, sid, binding)
+        extra = dict(previous=cue)
+        if sequence is not None:
+            if free:
+                sequence.observe(core, frame, text, decision.trust_level)
+            extra = dict(previous=("42:" + cue) if 0 < len(cue) <= 125 else "",
+                         forecast=sequence.forecast, support=sequence.support)
+        if binding or focus or extra["previous"]:
+            binding = replace(binding, **extra) if binding else Frame(focus=focus, **extra)
+            remember(core.memory, sid, binding)
     if not decision.allow_speech:
         return Turn("", False, 0., contest.weight, decision.prev_delta)
     return Turn(contest.output, True, contest.activation, contest.weight, decision.prev_delta)
