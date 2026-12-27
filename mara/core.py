@@ -80,13 +80,16 @@ class SocialCore:
     def energy(self):
         return self.field.energy
 
+    def _fade_idle(self, row):
+        row.activation *= .8
+
     def tick_idle(self, renderer=None, *, initiative=True):
         """Advance one silent step. No clock, threads or incoming observation."""
         from .working import age
         age(self.memory)
         if not self.field.frozen and not self.associative.frozen:
             for row in self.associative.semantic.rows:
-                row.activation *= .8
+                self._fade_idle(row)
         state = self.idle
         state.ticks += 1
         self.synaptic.decay()

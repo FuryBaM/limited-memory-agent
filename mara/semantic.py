@@ -120,12 +120,17 @@ class SemanticMemory:
             self.insert(trace, layer)
         return Recall(surprise=peak)
 
-    def insert(self, trace, layer):
+    def insert(self, trace, layer, *, compete=False):
         limit = layer.capacity // 2
         if not limit or layer.frozen:
             return
         if len(self.rows) >= limit:
-            self.rows.remove(min(self.rows, key=lambda r: r.strength * (1 + r.salience)))
+            def retention(r):
+                return r.strength * (1 + r.salience)
+            coldest = min(self.rows, key=retention)
+            if compete and retention(trace) <= retention(coldest):
+                return
+            self.rows.remove(coldest)
         layer.reserve_one()
         self.rows.append(trace)
 

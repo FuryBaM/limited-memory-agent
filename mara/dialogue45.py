@@ -40,12 +40,23 @@ def keys(cue, history):
 
 
 class EventField(PlasticLinks):
+    source = "context45"
+    frame_history = True
+    context_role = CONTEXT
+    keys = staticmethod(keys)
+
+    def histories(self, frame):
+        return advance(frame), frame.history if frame else ()
+
+    def record(self, layer, history, output, error, familiarity):
+        pass
+
     def contextual(self, cue, history):
         rows, forecast = self.read(NEXT, cue)
-        weights = dict(keys(cue, history))
+        weights = dict(self.keys(cue, history))
         groups = defaultdict(list)
         for row in self.bank:
-            if row.role == CONTEXT and row.cue in weights:
+            if row.role == self.context_role and row.cue in weights:
                 groups[row.cue].append(row)
         votes = defaultdict(float)
         for key, group in groups.items():
@@ -98,19 +109,20 @@ class EventField(PlasticLinks):
 
 class Core45(Core44):
     context_enabled = True
+    event_type = EventField
 
     def hear(self, text, sid="A"):
         if not isinstance(text, str) or not text.strip():
             raise ValueError("expected a non-empty utterance")
         text = " ".join(text.split())
-        field = EventField(self, sid, text)
+        field = self.event_type(self, sid, text)
         frame = self.memory.working.get(sid)
         if frame and frame.role != "@events45":
             frame = None
-        history = advance(frame) if self.context_enabled else ()
+        history, prior = field.histories(frame) if self.context_enabled else ((), ())
         pending = None
         if frame and field.cue and len(text) <= 128:
-            rows, old, _ = field.contextual(frame.previous, frame.history if self.context_enabled else ())
+            rows, old, _ = field.contextual(frame.previous, prior)
             change = field.kernel.compare(old, field.encode(text))
             pending = rows, old, change
         _, now, scores = field.contextual(field.cue, history)
@@ -122,7 +134,7 @@ class Core45(Core44):
             contest.activations[answer] *= remaining
         for answer, score in scores.items():
             if score > contest.activations.get(answer, 0.):
-                field.sources[answer] = "context45"
+                field.sources[answer] = field.source
                 contest.offer(answer, score)
         if now.prediction:
             for answer in contest.activations:
@@ -138,9 +150,12 @@ class Core45(Core44):
         output = contest.output if decision.allow_speech else ""
         if pending and not self.field.frozen and not self.associative.frozen:
             field.learn(self.associative, frame, text, pending, decision.trust_level)
+        if self.context_enabled and not self.field.frozen and not self.associative.frozen:
+            field.record(self.associative, history, output, error, now.familiarity)
         if 0 < len(field.cue) <= 128:
             remember(self.memory, sid, Frame(role="@events45", cue=digest(field.cue),
-                     previous=field.cue, history=history, emitted=digest(normalize(output)) if output else ""))
+                     previous=field.cue, history=history if field.frame_history else (),
+                     emitted=digest(normalize(output)) if output else ""))
         metrics = [Measurement("current", now.familiarity, now.confidence, None, None)]
         if pending:
             metrics.append(Measurement("previous", old.familiarity, old.confidence, error, change.eta))
