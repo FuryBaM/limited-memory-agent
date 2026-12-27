@@ -113,3 +113,23 @@ class ExpectationTests(TestCase):
         for cell in notebook()["cells"]:
             if cell["cell_type"] == "code":
                 compile("".join(cell["source"]), "v43", "exec")
+
+    def test_kaggle_same_kernel(self):
+        # Use a separate interpreter to keep the suite's own imports intact.
+        import subprocess
+        import sys
+        subprocess.run([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from build_v43_notebook import notebook
+import diagnose_v42
+old = diagnose_v42.MetabolicConfig
+code = ''.join(notebook()['cells'][1]['source'])
+bootstrap = 'REPO = Path.cwd()\\n' + code.split('REPO = get_code()\\n', 1)[1]
+for legacy in (True, False):
+    sys.modules['diagnose_v42'] = diagnose_v42
+    exec(bootstrap.replace('"diagnose_v42", ', '') if legacy else bootstrap)
+    assert sys.modules['mara.metabolism'].MetabolicConfig is not old
+    assert ('diagnose_v42' in sys.modules) == legacy
+    assert evaluate()['version'] == 43
+"""], cwd=ROOT, check=True)

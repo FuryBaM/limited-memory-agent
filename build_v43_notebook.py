@@ -14,6 +14,8 @@ Run All работает на CPU. Модели и ручная награда �
 Свободный диалог начинается в отдельной пустой памяти.
 """)
     bootstrap = "".join(cells[1]["source"]).replace("diagnose_v42", "diagnose_v43")
+    bootstrap = bootstrap.replace('("diagnose_v43", "mara")',
+                                  '("diagnose_v42", "diagnose_v43", "dual_v9", "mara")')
     cells[1] = cell("code", bootstrap.replace('"diagnose_v43.py"]', '"diagnose_v43.py", "diagnose_v42.py"]'))
     cells[2] = cell("code", '''
 from IPython.display import FileLink, display, SVG
