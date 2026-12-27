@@ -97,7 +97,10 @@ class Voice36:
         start = prefix.shape[1] - 1
         hidden = out.hidden_states[-1][:, start:].float()
         base = F.pad(out.logits[:, start:].float(), (0, 2))
-        return base + self.layers["read"](hidden)
+        return base + self.readout(plans, hidden)
+
+    def readout(self, plans, hidden):
+        return self.layers["read"](hidden)
 
     def loss(self, plans):
         target = nn.utils.rnn.pad_sequence([torch.tensor(self.actions(p)) for p in plans],

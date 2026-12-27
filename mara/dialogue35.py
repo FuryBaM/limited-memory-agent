@@ -11,12 +11,19 @@ def fresh35():
                       metabolic_energy=MetabolicConfig(enabled=True, delta_w_scale=.045))
 
 
-def think(core, sid, text, bridge=None):
+def think(core, sid, text, bridge=None, *, structural_evidence=False):
     if bridge is None:
         features = StructuralInputAdapter().extract(text)
     else:
         features = perception_to_features(bridge.perceive(text), text,
                                           prev_vec=core.field.perception_vec)
+        if structural_evidence:
+            # Preserve explicitly asserted pressure when neural perception misses it.
+            from .context import contextual_features
+            syntax = contextual_features(StructuralInputAdapter().extract(text))
+            for axis in ("pressure", "coercion"):
+                if axis in syntax:
+                    features[axis] = syntax[axis]
     return core.process_meaning(ObservationInput(sid, features=features), extract_meaning(text))
 
 

@@ -14,6 +14,17 @@ class Voice37(Voice36):
         width = self.layers["slots"].embedding_dim
         self.layers["role"] = nn.Linear(len(ROLES) + 1, width * 3).to(self.device)
 
+        self.layers["position"] = nn.Embedding(64, width).to(self.device)
+        self.layers["intent"] = nn.Embedding(len(ROLES), width).to(self.device)
+
+    def readout(self, plans, hidden):
+        # Keep the authorized intent available even late in a multi-byte phrase.
+        ids = torch.tensor([ROLES.index(p.role) for p in plans], device=self.device)
+        intent = self.layers["intent"](ids)[:, None, :]
+        position = self.layers["position"].weight[:hidden.shape[1]]
+        head = self.layers["read"]
+        return head[1:](head[0](hidden) + intent + position)
+
     def features(self, plan):
         return [plan.role == role for role in ROLES] + [plan.confidence]
 

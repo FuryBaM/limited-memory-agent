@@ -118,7 +118,7 @@ def chat37(core, bridge, adapter, sid, text):
     meaning = extract_meaning(text)
     memory = core.associative.semantic
     before = [memory.recall(sid, cue, (role,)) for role, cue, _ in meaning.observations]
-    decision, recall = think(core, sid, text, bridge)
+    decision, recall = think(core, sid, text, bridge, structural_evidence=True)
     event = None
     if gate(decision) == "reply":
         event = transition(memory, sid, meaning.observations, before, recall.surprise)
