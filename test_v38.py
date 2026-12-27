@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -138,6 +139,12 @@ class WorkingTests(TestCase):
     def test_parser_has_no_fixture_nouns(self):
         self.assertEqual(parse("Что исследует мой дрон?").meaning.roles, ("name", "verb:исследует"))
         self.assertFalse(parse("Он не умеет читать.").relative)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "optional native voice")
+    def test_adapter_covers_every_role(self):
+        from mara.voice38 import Voice38
+        roles = [p.role for p in Voice38.training_plans(len(Voice38.roles), 38)]
+        self.assertEqual(tuple(roles), Voice38.roles)
 
     def test_notebook(self):
         doc = json.loads((ROOT/"kaggle_v38.ipynb").read_text())

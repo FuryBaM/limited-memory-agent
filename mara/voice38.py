@@ -20,7 +20,7 @@ class Voice38(Voice37):
             elif role == "named":
                 p = next(entities)
                 yield ContextPlan(role, answer=p.subject, confidence=p.confidence)
-            elif role == "ask_name":
+            elif role in EXTRA:
                 yield ContextPlan(role)
             else:
                 yield next(base)

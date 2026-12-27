@@ -52,6 +52,7 @@ def evaluate(bridge=None, adapter=None):
     for key, enabled in (("working", True), ("disabled", False)):
         trials = [trial(case, bridge, adapter, enabled) for case in SCENARIOS]
         scores = dict(total=len(trials), correct=sum(t["correct"] for t in trials),
+                      repairs_all_turns=sum(r["source"] == "repair" for t in trials for r in t["turns"]),
                       before_repair=sum(t["before_repair"] for t in trials),
                       peak=max(t["peak"] for t in trials))
         report[key] = dict(scores=scores, trials=trials)
