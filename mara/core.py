@@ -81,6 +81,8 @@ class SocialCore:
 
     def tick_idle(self, renderer=None):
         """Advance one silent step. No clock, threads or incoming observation."""
+        from .working import age
+        age(self.memory)
         state = self.idle
         state.ticks += 1
         self.synaptic.decay()
@@ -269,6 +271,7 @@ class SocialCore:
 
     def new_session(self,speaker_id):
         identity(speaker_id)
+        self.memory.working.pop(speaker_id, None)
         self._last_cue.pop(speaker_id, None)
         s = self.memory.speakers[speaker_id]
         s.pending = None
@@ -287,11 +290,19 @@ class SocialCore:
             return 0
         return self.associative.semantic.consolidate()
 
-    def process_meaning(self, observation, meaning):
+    def process_meaning(self, observation, meaning, *, contextual=False):
         """V35. Evaluate the normal gate, then retrieve or learn before speech."""
         from .semantic import Recall
-        decision = self.process(observation)
         sid = observation.speaker_id
+        evidence = 0.
+        if contextual and observation.channel == "query":
+            semantics = self.associative.semantic
+            if meaning.roles:
+                evidence = semantics.recall(sid, meaning.cue, meaning.roles).confidence
+            elif meaning.observations:
+                from .working import prediction
+                evidence = prediction(semantics, sid, meaning)
+        decision = self._process(observation, evidence)
         layer = self.associative
         speaker = self.memory.speakers.get(sid)
         result = Recall()
@@ -303,6 +314,9 @@ class SocialCore:
         return decision, result
 
     def process(self,packet):
+        return self._process(packet, 0.)
+
+    def _process(self, packet, evidence):
         obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
         if not isinstance(obs,ObservationInput):
             raise TypeError('expected ObservationInput')
@@ -317,6 +331,8 @@ class SocialCore:
             nodes = receipt.pop(obs.action_token, None) if receipt is not None else None
             if nodes is None:
                 raise ValueError('invalid, stale or foreign action_token')
+        if obs.channel == "query":
+            m.working.pop(sid, None)
         self.speaker_tactics.tick()
         self.reconfig_cost = 0.
         self.field.tick(self.last_controls.plasticity_rate if self.self_regulation.enabled else 0.)
@@ -364,7 +380,9 @@ class SocialCore:
                 s.channel_only = not dialogue
             elif legacy.is_world_id(sid):
                 s.channel_only = True
-            result = self._turn(obs,s,nodes,signal,tokens)
+            result = self._turn(obs,s,nodes,signal,tokens,evidence)
+            if s.locked or s.cold:
+                m.working.pop(sid, None)
             if obs.channel != 'feedback' and not s.locked:
                 p_vec = self.field.perception_vec
                 tok_vec = self.field.token_vector
@@ -473,7 +491,7 @@ class SocialCore:
                      if type(obs.features.get(k)) in (str, bool)}
         return digest(obs.speaker_id, sorted(nodes), structure)
 
-    def _turn(self,o,s,nodes,signal,tokens):
+    def _turn(self,o,s,nodes,signal,tokens,evidence=0.):
         m,sid = self.memory,o.speaker_id
         cost_scale = self.metabolism.effort_scale(sid)
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
@@ -622,7 +640,7 @@ class SocialCore:
             votes = None if s.channel_only else self.speaker_tactics.votes(sid)
             s.pending_turn = self.field.choose_signal(
                 signal, s.trust, h, s.surprise, tokens=tokens, sid=sid,
-                controls=controls, distance=distance, tactics=votes,
+                controls=controls, distance=distance, tactics=votes, evidence=evidence,
                 action_cost_scale=cost_scale)
             s.pending_turn = replace(s.pending_turn, trial=trial)
             action = s.pending_turn.action

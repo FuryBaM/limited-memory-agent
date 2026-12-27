@@ -89,15 +89,15 @@ def evaluate(bridge=None, adapter=None):
     return block
 
 
-def main():
+def main(*, version=37, benchmark=evaluate):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, default=Path("mara_v37.json"))
+    parser.add_argument("--out", type=Path, default=Path(f"mara_v{version}.json"))
     parser.add_argument("--voice")
     parser.add_argument("--bridge")
     parser.add_argument("--steps", type=int, default=480)
     parser.add_argument("--load-adapter", type=Path)
     args = parser.parse_args()
-    report = dict(version=37, seed=37, core=evaluate())
+    report = dict(version=version, seed=version, core=benchmark())
 
     def save():
         args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
@@ -106,23 +106,26 @@ def main():
     if not (args.voice or args.bridge or args.load_adapter):
         return
     import torch
-    from mara.voice37 import Voice37
-    torch.manual_seed(37)
+    if version == 38:
+        from mara.voice38 import Voice38 as Adapter
+    else:
+        from mara.voice37 import Voice37 as Adapter
+    torch.manual_seed(version)
     voice = locate(args.voice, "mara_voice", "mara_voice_config.json")
     folder = locate(args.bridge, "mara_voice_bridge", "thought_bridge.json")
     if not voice or not folder:
         parser.error("Connect both native voice and bridge")
     bridge = load_bridge(folder, voice)
-    adapter = Voice37(bridge)
+    adapter = Adapter(bridge)
     report.update(device=str(bridge.device), parameters=sum(p.numel() for p in bridge.model.parameters()),
                   trainable=sum(p.numel() for p in adapter.layers.parameters()))
     if args.load_adapter:
         adapter.load(args.load_adapter)
         report["training"] = "loaded"
     else:
-        report["training"] = adapter.fit(steps=args.steps, seed=37)
+        report["training"] = adapter.fit(steps=args.steps, seed=version)
         adapter.save(args.out.with_suffix(".safetensors"))
-    report["voice"] = evaluate(bridge, adapter)
+    report["voice"] = benchmark(bridge, adapter)
     save()
 
 

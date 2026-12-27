@@ -11,7 +11,7 @@ def fresh35():
                       metabolic_energy=MetabolicConfig(enabled=True, delta_w_scale=.045))
 
 
-def think(core, sid, text, bridge=None, *, structural_evidence=False):
+def think(core, sid, text, bridge=None, *, structural_evidence=False, meaning=None, contextual=False):
     if bridge is None:
         features = StructuralInputAdapter().extract(text)
     else:
@@ -24,7 +24,7 @@ def think(core, sid, text, bridge=None, *, structural_evidence=False):
             for axis in ("pressure", "coercion"):
                 if axis in syntax:
                     features[axis] = syntax[axis]
-    return core.process_meaning(ObservationInput(sid, features=features), extract_meaning(text))
+    return core.process_meaning(ObservationInput(sid, features=features), meaning if meaning is not None else extract_meaning(text), contextual=contextual)
 
 
 def speak(core, sid, text, bridge, decision, recall, history=(), *, grounded=True):
