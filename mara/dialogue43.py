@@ -130,6 +130,8 @@ def apply_update(layer, sid, role, cue, value, rows, forecast, change, trust, re
 
 
 class Core43(Core42):
+    field_type = UnifiedField
+
     def tick_idle(self, renderer=None):
         if not self.field.frozen and not self.associative.frozen:
             for row in self.associative.semantic.rows:
@@ -139,7 +141,7 @@ class Core43(Core42):
     def hear(self, text, sid="A"):
         if not isinstance(text, str) or not text.strip():
             raise ValueError("expected a non-empty utterance")
-        field = UnifiedField(self, sid, text)
+        field = self.field_type(self, sid, text)
         turn = chat41(self, sid, text, sequence=field)
         speaker = self.memory.speakers.get(sid)
         visible = speaker and not speaker.locked and not speaker.cold
