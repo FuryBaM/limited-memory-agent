@@ -92,8 +92,14 @@ def chat41(core, sid, text, *, sequence=None):
         if free and previous and len(text) <= 128:
             meaning = Meaning(((NEXT, previous, text),))
     obs = ObservationInput(sid, features=StructuralInputAdapter().extract(text))
-    decision, _ = core.process_meaning(obs, meaning, attention=contest)
+    learning = sequence is not None and hasattr(sequence, "prepare")
+    if learning:
+        sequence.prepare(meaning, frame, text, free, contest, recall)
+    # V43 settles its own traces once, after the normal social gate.
+    decision, _ = core.process_meaning(obs, Meaning() if learning else meaning, attention=contest)
     if contest.receptive:
+        if learning:
+            sequence.commit(core, decision.trust_level)
         binding = gap(recall, meaning.roles)
         if not free and meaning.observations:
             relation, key, value = meaning.observations[-1]
@@ -108,7 +114,7 @@ def chat41(core, sid, text, *, sequence=None):
             attend(memory, sid, focus)
         extra = dict(previous=cue)
         if sequence is not None:
-            if free:
+            if free and not learning:
                 sequence.observe(core, frame, text, decision.trust_level)
             extra = dict(previous=("42:" + cue) if 0 < len(cue) <= 125 else "",
                          forecast=sequence.forecast, support=sequence.support)

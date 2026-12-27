@@ -89,11 +89,12 @@ class MetabolicPlasticity:
     def familiarity(self, sid: str) -> float:
         return self.speaker_familiarity.get(sid, 0.0)
 
-    def effort_scale(self, sid: str) -> float:
+    def effort_scale(self, sid: str, familiarity=None) -> float:
         if not self.enabled:
             return 1.0
         floor = self.config.base_effort_floor
-        return floor + (1.0 - floor) * (1.0 - self.familiarity(sid))
+        fam = self.familiarity(sid) if familiarity is None else familiarity
+        return floor + (1.0 - floor) * (1.0 - fam)
 
     def observe(
         self,
@@ -108,6 +109,7 @@ class MetabolicPlasticity:
         w_syn: float = 0.0,
         resonance: float = 0.0,
         frozen: bool = False,
+        familiarity: float | None = None,
     ) -> MetabolicReport:
         dw_f = max(0.0, _finite(dw_field))
         dw_a = max(0.0, _finite(dw_assoc))
@@ -131,6 +133,8 @@ class MetabolicPlasticity:
             ema = self.config.familiarity_ema
             prev = self.speaker_familiarity.get(sid, 0.0)
             fam = _clamp((1.0 - ema) * prev + ema * inst_fam, 0.0, 1.0)
+            if familiarity is not None:
+                fam = _clamp(familiarity, 0., 1.)
             self.speaker_familiarity[sid] = fam
             self.cumulative_delta_w += delta_w
 

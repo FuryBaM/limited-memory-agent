@@ -435,6 +435,7 @@ class SocialCore:
             rep = self.metabolism.observe(
                 sid,
                 action,
+                familiarity=getattr(evidence, "familiarity", None),
                 dw_field=self.field.last_delta_w,
                 dw_assoc=self.associative.last_delta_w,
                 dw_syn=self.synaptic.last_delta_w,
@@ -502,7 +503,7 @@ class SocialCore:
 
     def _turn(self,o,s,nodes,signal,tokens,evidence=0.):
         m,sid = self.memory,o.speaker_id
-        cost_scale = self.metabolism.effort_scale(sid)
+        cost_scale = self.metabolism.effort_scale(sid, getattr(evidence, "familiarity", None))
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
         reasons = [f'{name}={v}' for (name,v),_ in active]
         # Predict before admitting the observation. The protected baseline is

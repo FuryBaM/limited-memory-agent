@@ -1,6 +1,6 @@
 """Role-conditioned associative recall. No parser, decoder or training labels here."""
 from dataclasses import asdict, dataclass
-from math import hypot
+from math import hypot, isfinite
 from .contracts import identity, unit
 from .synaptic import project
 
@@ -32,6 +32,9 @@ class Trace:
     salience: float
     pending: bool = True
     activation: float = 0.
+    heat: float = 1.
+    residual: tuple = ()
+    vectors: tuple = ()
 
     def __post_init__(self):
         for field in (self.speaker, self.role, self.cue, self.value):
@@ -39,6 +42,17 @@ class Trace:
         unit(self.strength)
         unit(self.salience)
         unit(self.activation)
+        if type(self.heat) not in (int, float) or not 0 <= self.heat <= 1e6:
+            raise ValueError("invalid experience heat")
+        if (type(self.residual) not in (list, tuple) or len(self.residual) not in (0, 32*32)
+                or any(type(v) not in (int, float) or not isfinite(v) or abs(v) > 1e6 for v in self.residual)):
+            raise ValueError("invalid experience matrix")
+        self.residual = tuple(self.residual)
+        if (type(self.vectors) not in (list, tuple)
+                or len(self.vectors) != (64 if self.role == "@vector43" else 0)
+                or any(type(v) not in (float, int) or not -1 <= v <= 1 for v in self.vectors)):
+            raise ValueError("invalid experience vectors")
+        self.vectors = tuple(self.vectors)
         if type(self.pending) is not bool:
             raise ValueError("invalid replay flag")
 
