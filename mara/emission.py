@@ -17,6 +17,9 @@ class Competition:
         if text and strength > 0:
             self.activations[text] = max(strength, self.activations.get(text, 0.))
 
+    def opportunity_cost(self, cost, energy):
+        return cost * (1 - energy)
+
     def choose(self, plastic, signal, sid, tokens, trust, risk, surprise, cost_scale):
         # Legacy field labels only account for motor cost. Every distinct
         # (speaker, stimulus, emitted sequence) has its own learned return.
@@ -35,7 +38,7 @@ class Competition:
             # Strength is sensory support, never an observed reward. Resource
             # scarcity affects a possible emission, including a familiar one.
             drive = strength / mass * trust * (1 - risk) * plastic.energy
-            value = weight + drive - cost * (1 - plastic.energy)
+            value = weight + drive - self.opportunity_cost(cost, plastic.energy)
             votes.append((value, text, strength, weight, key))
         _, self.output, self.activation, self.weight, winner = max(votes, key=lambda v: v[0])
         if not plastic.frozen and not plastic.plastic_frozen:

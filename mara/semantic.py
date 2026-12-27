@@ -103,11 +103,17 @@ class SemanticMemory:
                 known.pending = True
                 continue
             trace.salience = error
-            if len(self.rows) >= limit:
-                self.rows.remove(min(self.rows, key=lambda r: r.strength * (1 + r.salience)))
-            layer.reserve_one()
-            self.rows.append(trace)
+            self.insert(trace, layer)
         return Recall(surprise=peak)
+
+    def insert(self, trace, layer):
+        limit = layer.capacity // 2
+        if not limit or layer.frozen:
+            return
+        if len(self.rows) >= limit:
+            self.rows.remove(min(self.rows, key=lambda r: r.strength * (1 + r.salience)))
+        layer.reserve_one()
+        self.rows.append(trace)
 
     def consolidate(self):
         # Rehearse high-information observations once, independently of speech payoff.
