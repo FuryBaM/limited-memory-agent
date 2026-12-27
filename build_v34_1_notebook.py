@@ -12,7 +12,7 @@ def cell(kind, source):
     return result
 
 
-def build():
+def build(v35=False):
     cells = [
         cell("markdown", """
 # Мара V34.1 · От обучения до проверки памяти
@@ -201,6 +201,9 @@ if report["status"] == "complete":
 
     _ = ask("Привет! Давай спокойно поговорим.")
 ''')]
+    if v35:
+        from build_v35_notebook import adapt
+        cells = adapt(cells)
     return dict(nbformat=4, nbformat_minor=4, cells=cells, metadata=dict(
         kernelspec=dict(display_name="Python 3", language="python", name="python3"),
         language_info=dict(name="python")))

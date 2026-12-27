@@ -1,0 +1,132 @@
+"""Role-conditioned associative recall. No parser, decoder or training labels here."""
+from dataclasses import asdict, dataclass
+from math import hypot
+from .contracts import identity, unit
+from .synaptic import project
+
+
+@dataclass(frozen=True)
+class Meaning:
+    # Single-valued roles. A query describes a sequence of retrieval operations.
+    observations: tuple = ()
+    cue: str = ""
+    roles: tuple = ()
+    revision: bool = False
+
+
+@dataclass(frozen=True)
+class Recall:
+    answer: str | None = None
+    confidence: float = 0.
+    steps: tuple = ()
+    surprise: float = 0.
+
+
+@dataclass
+class Trace:
+    speaker: str
+    role: str
+    cue: str
+    value: str
+    strength: float
+    salience: float
+    pending: bool = True
+
+    def __post_init__(self):
+        for field in (self.speaker, self.role, self.cue, self.value):
+            identity(field)
+        unit(self.strength)
+        unit(self.salience)
+        if type(self.pending) is not bool:
+            raise ValueError("invalid replay flag")
+
+
+def vector(cue):
+    values = project(cue, 128, 35)
+    length = hypot(*values)
+    return tuple(v / length for v in values)
+
+
+class SemanticMemory:
+    """Sparse associative weights, with one candidate per slot including its label."""
+    def __init__(self):
+        self.rows = []
+
+    def matches(self, sid, role, cue):
+        key = vector(cue)
+        for row in self.rows:
+            if (row.speaker, row.role) == (sid, role):
+                similarity = sum(x*y for x, y in zip(key, vector(row.cue)))
+                if similarity >= .88:
+                    yield row, min(1., similarity)
+
+    def recall(self, sid, cue, roles):
+        steps = []
+        confidence = 1.
+        for role in roles:
+            scores = {}
+            for row, similarity in self.matches(sid, role, cue):
+                scores[row.value] = max(scores.get(row.value, 0.), row.strength * similarity)
+            ranking = sorted(scores.items(), key=lambda p: -p[1])
+            steps.append((role, cue, tuple(ranking)))
+            if not ranking:
+                return Recall(steps=tuple(steps))
+            cue, best = ranking[0]
+            margin = best - (ranking[1][1] if len(ranking) > 1 else 0.)
+            if best < .45 or margin < .15:
+                return Recall(steps=tuple(steps))
+            confidence *= best / (1 + sum(v for _, v in ranking[1:]))
+        return Recall(cue if steps else None, confidence if steps else 0., tuple(steps))
+
+    def learn(self, sid, meaning, trust, layer):
+        peak = 0.
+        limit = layer.capacity // 2
+        if not limit or layer.frozen or trust < .5:
+            return Recall()
+        for role, cue, value in meaning.observations:
+            trace = Trace(sid, role, cue, value, .55 + .35*trust, .0)
+            matches = list(self.matches(sid, role, cue))
+            known = next((r for r, _ in matches if r.value == value), None)
+            error = 1 - (known.strength if known else 0.)
+            peak = max(peak, error)
+            for row, sim in matches:
+                if row is not known:
+                    # A lone conflicting report leaves competing hypotheses.
+                    rate = .88 if meaning.revision else .12
+                    row.strength *= 1 - rate * sim * trust
+                    row.pending = False
+            if known:
+                known.strength += trust * error * .8
+                known.salience = max(known.salience, error)
+                known.pending = True
+                continue
+            trace.salience = error
+            if len(self.rows) >= limit:
+                self.rows.remove(min(self.rows, key=lambda r: r.strength * (1 + r.salience)))
+            layer.reserve_one()
+            self.rows.append(trace)
+        return Recall(surprise=peak)
+
+    def consolidate(self):
+        # Rehearse high-information observations once, independently of speech payoff.
+        count = 0
+        for row in self.rows:
+            if row.pending and row.salience >= .4:
+                winner = self.recall(row.speaker, row.cue, (row.role,))
+                if winner.answer == row.value:
+                    row.strength += .25 * row.salience * (1 - row.strength)
+                    count += 1
+            row.pending = False
+            row.salience *= .9
+        return count
+
+    def dump(self):
+        return [asdict(row) for row in self.rows]
+
+    def restore(self, rows, cap):
+        if type(rows) is not list or len(rows) > cap:
+            raise ValueError("semantic budget exceeded")
+        try:
+            self.rows = [Trace(**row) for row in rows]
+        except TypeError as exc:
+            raise ValueError("invalid semantic trace") from exc

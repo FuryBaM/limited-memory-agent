@@ -6,6 +6,7 @@ and deterministic coldest eviction. Never touched by passive --read ingestion.
 """
 from dataclasses import dataclass
 import math
+from .semantic import SemanticMemory
 
 D_ASSOC = 32
 DEFAULT_ASSOC_CAP = 256
@@ -63,13 +64,19 @@ class AssociativeMemoryLayer:
         if type(d_assoc) is not int or d_assoc < 1:
             raise ValueError("invalid associative dimension")
         self.capacity = capacity
+        self.semantic = SemanticMemory()
         self.d_assoc = d_assoc
         self.frozen = bool(frozen)
         self._traces: list[AssociativeTrace] = []
         self.last_delta_w: float = 0.0
 
     def __len__(self) -> int:
-        return len(self._traces)
+        return len(self._traces) + len(self.semantic.rows)
+
+    def reserve_one(self):
+        if len(self) >= self.capacity:
+            cold = min(self._traces, key=lambda t: (t.heat, t.obs))
+            self._traces.remove(cold)
 
     @property
     def traces(self) -> tuple[AssociativeTrace, ...]:
@@ -180,7 +187,7 @@ class AssociativeMemoryLayer:
             heat=1.0 + abs(d_val),
             obs=1,
         )
-        if len(self._traces) >= self.capacity:
+        if len(self) >= self.capacity:
             victim = min(
                 range(len(self._traces)),
                 key=lambda i: (self._traces[i].heat, self._traces[i].obs, i),
@@ -195,6 +202,7 @@ class AssociativeMemoryLayer:
         if type(new_cap) is not int or new_cap < self.capacity:
             raise ValueError("associative resize only supports growth")
         out = type(self)(capacity=new_cap, d_assoc=self.d_assoc, frozen=self.frozen)
+        out.semantic.restore(self.semantic.dump(), new_cap // 2)
         out._traces = [
             AssociativeTrace(
                 cue=tr.cue,
@@ -211,6 +219,7 @@ class AssociativeMemoryLayer:
 
     def dump(self) -> dict:
         return {
+            **({"semantic_v35": self.semantic.dump()} if self.semantic.rows else {}),
             "version": 31,
             "capacity": self.capacity,
             "d_assoc": self.d_assoc,
@@ -233,7 +242,7 @@ class AssociativeMemoryLayer:
         if (
             type(block) is not dict
             or block.get("version") != 31
-            or set(block) != {"version", "capacity", "d_assoc", "frozen", "traces"}
+            or set(block) - {"semantic_v35"} != {"version", "capacity", "d_assoc", "frozen", "traces"}
         ):
             raise ValueError("invalid associative checkpoint")
         cap = block["capacity"]
@@ -280,5 +289,6 @@ class AssociativeMemoryLayer:
                     obs=obs,
                 )
             )
+        self.semantic.restore(block.get("semantic_v35", []), min(cap // 2, cap - len(restored)))
         self.frozen = block["frozen"]
         self._traces = restored

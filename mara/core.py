@@ -282,6 +282,26 @@ class SocialCore:
         self.metabolism.on_new_session(speaker_id, was_locked)
         return s.trust if s.contact is None else s.contact
 
+    def consolidate_meanings(self):
+        if self.field.frozen or self.associative.frozen:
+            return 0
+        return self.associative.semantic.consolidate()
+
+    def process_meaning(self, observation, meaning):
+        """V35. Evaluate the normal gate, then retrieve or learn before speech."""
+        from .semantic import Recall
+        decision = self.process(observation)
+        sid = observation.speaker_id
+        layer = self.associative
+        speaker = self.memory.speakers.get(sid)
+        result = Recall()
+        if speaker and not speaker.locked and observation.channel != "feedback":
+            if meaning.roles:
+                result = layer.semantic.recall(sid, meaning.cue, meaning.roles)
+            elif not self.field.frozen and decision.intent != "refuse":
+                result = layer.semantic.learn(sid, meaning, decision.trust_level, layer)
+        return decision, result
+
     def process(self,packet):
         obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
         if not isinstance(obs,ObservationInput):
