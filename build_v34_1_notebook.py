@@ -1,9 +1,6 @@
-"""Build a standalone offline Kaggle notebook from the working tree."""
-import base64
+"""Generate the lightweight Kaggle launcher. Source and weights stay outside the notebook."""
 import json
 from pathlib import Path
-import textwrap
-import zlib
 
 ROOT = Path(__file__).resolve().parent
 
@@ -16,55 +13,110 @@ def cell(kind, source):
 
 
 def build():
-    files = [ROOT / "dual_v9.py", ROOT / "diagnose_v34_1.py", *sorted((ROOT/"mara").glob("*.py"))]
-    sources = {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8") for f in files}
-    bundle = base64.b64encode(zlib.compress(json.dumps(sources, ensure_ascii=False).encode(), 9))
-    data = "\n".join(textwrap.wrap(bundle.decode(), 110))
     cells = [
         cell("markdown", """
-# Мара V34.1 · Чему научил разговор?
-В Kaggle подключите сохранённый Output с **mara_voice** и **mara_voice_bridge** через Add Input.
-Можно запустить и в сессии после обучения. Нажмите **Run All**. Интернет и токен GitHub не нужны.
-Код V34 встроен. Весов в ноутбуке нет. Без весов выполнится только синтетический контроль.
-
-Первые проверки проходят с замороженными весами. Отдельная ветка сна V33 делает до трёх шагов
-оптимизации в памяти процесса и восстанавливает исходные веса. Отключите её для полностью
-безградиентного прогона. Исходные файлы читаются без изменений.
+# Мара V34.1 · От обучения до проверки памяти
+Включите GPU, Internet и доступ к Kaggle Secret **GITHUB_TOKEN** с чтением репозитория.
+Нажмите **Run All**. Готовые модели из working или Add Input используются на месте.
+Если весов нет, по умолчанию запускается длительное обучение по рецепту V33.
+В конце скачайте только **mara_v34_1.json**. Для диалога доступна функция **ask**.
 """),
         cell("code", '''
-# Оставьте пустыми для автопоиска. При нескольких копиях укажите каталоги вручную.
-VOICE_DIR = ""
+VOICE_DIR = ""    # пусто = автопоиск
 BRIDGE_DIR = ""
-RUN_SLEEP = True
+TRAIN_MISSING = True  # False для диагностики без обучения недостающих моделей
+RUN_SLEEP = True      # отдельный опыт V33 с временным обновлением моста
+RESUME_VOICE = False  # True для продолжения прерванных 3000 шагов в working
 '''),
-        cell("markdown", "### Автономная копия исходников V34 и диагностики\nЯчейку можно свернуть."),
         cell("code", '''
-import base64, json, zlib, sys, subprocess, tempfile
+import json, os, subprocess, sys, tempfile
 from pathlib import Path
-payload = """''' + data + '''"""
-sources = json.loads(zlib.decompress(base64.b64decode(payload)))
-print("Модулей", len(sources))
-'''),
-        cell("code", '''
+
 work = Path("/kaggle/working")
 if not work.is_dir():
     work = Path.cwd()
+
+def get_code():
+    for folder in (Path("/kaggle/input/limited-memory-agent"), work / "mara"):
+        if (folder / "diagnose_v34_1.py").is_file():
+            return folder
+    # Git получает секрет только в окружении дочернего процесса.
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not token:
+        from kaggle_secrets import UserSecretsClient
+        token = UserSecretsClient().get_secret("GITHUB_TOKEN").strip()
+    folder = Path(tempfile.mkdtemp(prefix="mara341-"))
+    with tempfile.TemporaryDirectory() as td:
+        helper = Path(td) / "askpass"
+        helper.write_text('#!/bin/sh\\nprintf "%s\\\\n" "$MARA_GIT_TOKEN"\\n')
+        helper.chmod(0o700)
+        env = dict(os.environ, GIT_ASKPASS=str(helper), MARA_GIT_TOKEN=token,
+                   GIT_TERMINAL_PROMPT="0")
+        git = ["git", "-c", "credential.helper=", "-c", "credential.username=x-access-token"]
+        subprocess.run(git + ["clone", "--depth=1", "--branch=main", "--filter=blob:none",
+                       "--no-checkout", "https://github.com/FuryBaM/limited-memory-agent.git",
+                       str(folder)], env=env, check=True)
+        subprocess.run(git + ["checkout", "HEAD", "--", "mara", "dual_v9.py",
+                       "diagnose_v34_1.py", "kaggle_train_mara_voice.py",
+                       "kaggle_train_thought_bridge.py", "v25/crime_and_punishment.txt"],
+                       cwd=folder, env=env, check=True)
+    return folder
+
+REPO = get_code()
+sys.path.insert(0, str(REPO))
+for name in list(sys.modules):
+    if name in ("diagnose_v34_1", "mara") or name.startswith("mara."):
+        del sys.modules[name]
+from diagnose_v34_1 import locate, load_bridge, fresh
+print("Код V34.1", REPO)
+'''),
+        cell("code", '''
+from importlib.util import find_spec
+
+def require(package):
+    if find_spec(package) is None:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", package], check=True)
+
+def run(script, *args):
+    subprocess.run([sys.executable, "-u", str(REPO / script), *map(str, args)],
+                   cwd=REPO, check=True)
+
+voice = locate(VOICE_DIR, "mara_voice", "mara_voice_config.json")
+bridge_dir = locate(BRIDGE_DIR, "mara_voice_bridge", "thought_bridge.json")
+if bridge_dir and not voice:
+    raise ValueError("Укажите VOICE_DIR для уже обученного моста.")
+if RESUME_VOICE and (not TRAIN_MISSING or bridge_dir or voice != work / "mara_voice"):
+    raise ValueError("Продолжать можно только голос из working до обучения моста.")
+if TRAIN_MISSING or (voice and bridge_dir):
+    require("safetensors")
+if TRAIN_MISSING and (not voice or RESUME_VOICE):
+    require("datasets")
+    voice = work / "mara_voice"
+    run("kaggle_train_mara_voice.py", "--out-dir", voice,
+        "--corpus", "v25/crime_and_punishment.txt", "--hf-sources",
+        "Den4ikAI/russian_dialogues::20000", "Imperius/ru-classic::1500",
+        "wikimedia/wikipedia:20231101.ru:8000", "--vocab-size", 16384,
+        "--seq-len", 512, "--batch-size", 4, "--grad-accum", 8,
+        "--max-steps", 3000, "--save-every", 200, "--resume")
+print("Голос", voice)
+'''),
+        cell("code", '''
+if TRAIN_MISSING and not bridge_dir:
+    bridge_dir = work / "mara_voice_bridge"
+    run("kaggle_train_thought_bridge.py", "--mode", "drive", "--model", voice,
+        "--out-dir", bridge_dir, "--lora-r", 0, "--steer-layers", 4,
+        "--epochs", 10, "--pref-epochs", 4, "--perception-epochs", 25,
+        "--batch-size", 4, "--grad-accum", 2, "--lr", "6e-4")
+print("Мост", bridge_dir)
+'''),
+        cell("code", '''
 out = work / "mara_v34_1.json"
-with tempfile.TemporaryDirectory() as td:
-    root = Path(td)
-    for name, content in sources.items():
-        path = root / name
-        assert path.resolve().is_relative_to(root.resolve())
-        path.parent.mkdir(exist_ok=True, parents=True)
-        path.write_text(content, encoding="utf-8")
-    cmd = [sys.executable, "-u", str(root / "diagnose_v34_1.py"), "--out", str(out)]
-    if VOICE_DIR:
-        cmd.extend(["--voice", str(Path(VOICE_DIR).resolve())])
-    if BRIDGE_DIR:
-        cmd.extend(["--bridge", str(Path(BRIDGE_DIR).resolve())])
-    if RUN_SLEEP:
-        cmd.append("--sleep")
-    subprocess.run(cmd, check=True, cwd=root)
+args = ["--out", out]
+if voice and bridge_dir:
+    args.extend(["--voice", voice, "--bridge", bridge_dir])
+if RUN_SLEEP:
+    args.append("--sleep")
+run("diagnose_v34_1.py", *args)
 report = json.loads(out.read_text(encoding="utf-8"))
 print(report["status"], out)
 '''),
@@ -128,6 +180,26 @@ if report["status"] != "complete":
     print("Прогон неполный. Проверьте пути к обеим моделям.")
 print("Для разбора V35 скачайте файл из Output", out)
 display(FileLink(out.name if out.parent == Path.cwd() else str(out)))
+'''),
+        cell("markdown", "### Диалог после диагностики · В новой ячейке вызовите `ask('Привет!')`."),
+        cell("code", '''
+if report["status"] == "complete":
+    bridge = load_bridge(bridge_dir, voice)
+    chat_core = fresh()
+    histories = {}
+
+    def ask(msg, sid="Я"):
+        history = histories.setdefault(sid, [])
+        d, reply = bridge.respond_turn(chat_core, sid, msg, history=history)
+        if reply:
+            history.append((msg, reply))
+            del history[:-2]
+        print(f"Мара [{d.mode} trust={d.trust_level:.2f} e={chat_core.energy:.2f} "
+              f"fam={chat_core.familiarity(sid):.3f} dw={chat_core.metabolism.last.delta_w:.4f}]",
+              reply or "(молчит)")
+        return reply
+
+    _ = ask("Привет! Давай спокойно поговорим.")
 ''')]
     return dict(nbformat=4, nbformat_minor=4, cells=cells, metadata=dict(
         kernelspec=dict(display_name="Python 3", language="python", name="python3"),

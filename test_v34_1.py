@@ -16,6 +16,23 @@ class DiagnosticsTests(unittest.TestCase):
             if cell["cell_type"] == "code":
                 compile("".join(cell["source"]), "notebook", "exec")
 
+    def test_training_routes(self):
+        import subprocess
+        import sys
+        cells = notebook.build()["cells"]
+        env = dict(subprocess=subprocess, sys=sys, work=Path("/kaggle/working"), locate=lambda *args: None)
+        exec("".join(cells[1]["source"]), env)
+        with patch("subprocess.run") as call, patch("importlib.util.find_spec", return_value=True):
+            for ready, count in ((False, 2), (True, 0)):
+                env.update(REPO=Path("/tmp/mara"), locate=lambda *args: Path(args[1]) if ready else None)
+                call.reset_mock()
+                for cell in cells[3:5]:
+                    exec("".join(cell["source"]), env)
+                self.assertEqual(call.call_count, count)
+                if not ready:
+                    self.assertIn("--resume", call.call_args_list[0].args[0])
+                    self.assertIn("--steer-layers", call.call_args_list[1].args[0])
+
     def test_habituation(self):
         rows = d.habituation()
         self.assertEqual(len(rows), 48)
