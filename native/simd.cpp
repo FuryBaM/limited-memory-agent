@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <vector>
+static double length32(const double *v);
 #include "mara_c_api.h"
 #include <cmath>
 #include <cstring>
@@ -139,3 +142,4 @@ int mara_simd_adjust(int request,const uint8_t *matrix,const double *x,
     }
     return 0;
 }
+#include "rest.inc"

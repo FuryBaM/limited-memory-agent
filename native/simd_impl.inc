@@ -102,6 +102,7 @@ ATTR static void delta(double *row,const double *x,double rate) {
         std::memcpy(row+i,&w,BYTES);
     }
 }
+#include "transport.inc"
 }
 #undef ISA
 #undef BYTES
