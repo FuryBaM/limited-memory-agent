@@ -83,6 +83,8 @@ def pack(core, *, tensor_manifest=False):
     data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
     if len(core.associative) > 0:
         data['associative'] = core.associative.dump()
+    if hasattr(core, 'chemistry'):
+        data['homeostasis'] = core.chemistry.dump()
     if core.metabolism.enabled:
         data['metabolism'] = core.metabolism.dump()
     if core.scale != BrainScale():
@@ -146,6 +148,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
         extra.add('associative')
     if 'metabolism' in data:
         extra.add('metabolism')
+    if 'homeostasis' in data:
+        extra.add('homeostasis')
     if 'brain_scale' in data:
         extra.add('brain_scale')
     scale = BrainScale(**data.get('brain_scale',{}))
@@ -301,6 +305,10 @@ def restore(cls, data, backend='auto', *, tensors=None):
         layer.migrate(core.lexicon.entries)
     if 'associative' in data:
         core.associative.restore(data['associative'])
+    if 'homeostasis' in data:
+        from .homeostasis import Homeostasis
+        require(hasattr(core, 'chemistry'))
+        core.chemistry = Homeostasis.load(data['homeostasis'])
     if 'metabolism' in data:
         core.metabolism.restore(data['metabolism'])
     return core

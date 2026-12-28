@@ -149,6 +149,9 @@ class Core43(Core42):
                       field.sources.get(turn.text, "memory" if turn.text else ""),
                       self.metabolism.last.action_cost, field.input_familiarity if visible else 0.)
 
+    def _sensory_update(self, update):
+        return update
+
     def sense(self, channel, stimulus, observed=None):
         """Raw local features. Each named channel uses its own coordinate system."""
         identity(channel)
@@ -165,6 +168,7 @@ class Core43(Core42):
         y = features(observed)
         update = kernel.compare(forecast, y)
         if any(x) and any(y) and not self.field.frozen and not layer.frozen:
+            update = self._sensory_update(update)
             apply_update(layer, channel, role, digest(x), digest(y), rows, forecast, update,
                          1., vectors=x+y)
         return forecast, update
