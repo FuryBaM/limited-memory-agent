@@ -98,6 +98,15 @@ MARA int mara_broca_ctx_update(MaraTensor *ctx_vecs, MaraTensor *ctx_obs,
                                int64_t bucket, const char *left_utf8,
                                int64_t left_len, const char *right_utf8,
                                int64_t right_len, uint64_t seed);
+/* V54: 32 or 1024 weights, 20 bytes per 32 including float scale.
+   Each full group stores two scales followed by four uint64 planes.
+   Optional draws contain n uniform doubles, consumed only for nonzero blocks. */
+MARA int mara_slice_pack(const double *x, int n, const double *draws,
+                         uint8_t *out, int *used);
+MARA int mara_slice_read(const uint8_t *data, int n, const double *query32,
+                         double *out);
+MARA int mara_slice_update(uint64_t *planes, uint64_t increase, uint64_t decrease);
+MARA int mara_slice_dot(const uint64_t *a, const uint64_t *b, int64_t *out);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,

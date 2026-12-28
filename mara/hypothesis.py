@@ -1,6 +1,7 @@
 """Transport sensory origins along active transitions. No hypothesis feeds replay."""
 from collections import defaultdict
 from math import exp, hypot
+from functools import singledispatch
 
 from .sequence import normalize
 
@@ -12,6 +13,7 @@ def bounded(v):
     return tuple(x/scale for x in v)
 
 
+@singledispatch
 def dot(a, b):
     return sum(x*y for x, y in zip(a, b))
 
