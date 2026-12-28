@@ -58,9 +58,9 @@ def rates(model,groups):
                 used=len(set(i for g in ids for i in g)))
 
 
-def language(mode,seed,hold,groups):
+def language(mode,seed,hold,groups,make_bank=bank):
     # V57 wording, 10 passes of the original shuffled training phrases.
-    model = bank(mode,seed,hold)
+    model = make_bank(mode,seed,hold)
     training = [x for g in groups for x in g[:3]]
     rng = Random(seed)
     for _ in range(10):
@@ -86,13 +86,13 @@ def language(mode,seed,hold,groups):
     return result
 
 
-def synthetic(mode,seed,hold):
+def synthetic(mode,seed,hold,make_bank=bank):
     rng = Random(1000+seed)
     centers = [unit(rng.gauss(0,1) for _ in range(32)) for _ in range(6)]
     def sample(i):
         return unit(v+rng.gauss(0,.13) for v in centers[i])
     test = [(i,sample(i)) for i in range(6) for _ in range(20)]
-    model = bank(mode,seed,hold)
+    model = make_bank(mode,seed,hold)
     for _ in range(360):
         model.respond(sample(rng.randrange(6)),True)
     clear(model)
@@ -112,7 +112,7 @@ def probe(seeds,hold):
     return results
 
 
-def rest_speed(n,repeats):
+def rest_speed(n,repeats,extra=None,label="D"):
     rows,blocks,basis=fixture(n)
     convert(blocks)
     rng=Random(571)
@@ -121,23 +121,23 @@ def rest_speed(n,repeats):
     c=control(571,16,2)
     s=Rhythm(energy=.9,persistence=.95,spread=1,plasticity=1,replay=1,enabled=1)
     args=(select("auto"),10,n,C.byref(s),rows,noise.buffer_info()[0],C.byref(c),3)
-    samples={"V59":[],"D":[]}
-    b=bank("D",42,2)
+    samples={"V59":[],label:[]}
+    b=extra if extra is not None else bank("D",42,2)
     for i in range(repeats+1):
         snapshot=[(obj,bytes(obj)) for obj in (rows,blocks,s,c)]
         b.respond([1.]*32,True)
-        for mode in (("V59","D") if i%2 else ("D","V59")):
+        for mode in (("V59",label) if i%2 else (label,"V59")):
             for obj,buf in snapshot:
                 C.memmove(C.addressof(obj),buf,len(buf))
             start=perf_counter_ns()
             rc=fn(*args)
-            if mode=="D":
+            if mode==label:
                 b.decay(10)
             ms=(perf_counter_ns()-start)/1e7
             check(rc)
             if i:
                 samples[mode].append(ms)
-    ratios=[d/v for d,v in zip(samples["D"],samples["V59"])]
+    ratios=[d/v for d,v in zip(samples[label],samples["V59"])]
     # Isolate the incremental work from scheduler noise on the large fixture.
     decay_us=[]
     for _ in range(500):

@@ -46,10 +46,13 @@ class Chunks60(Chunks59):
         history = History() if isolated else self.history
         cooldown = type(self.cooldown)() if isolated else self.cooldown
         ctrl = self.control if learn else type(self.control).from_buffer_copy(self.control)
-        check(native60().mara_context60(self.isa,len(cooldown),self.weights,cooldown,x,
+        check(self._step(isolated,self.isa,len(cooldown),self.weights,cooldown,x,
               int(learn),C.byref(ctrl),C.byref(i),C.byref(score),C.byref(history),
               self.variant,self.shift,self.beta,C.byref(b)))
         return (i.value if i.value>=0 else None),score.value
+
+    def _step(self,isolated,*args):
+        return native60().mara_context60(*args)
 
     def decay(self,ticks):
         if type(ticks)!=int or ticks<0:
@@ -135,6 +138,9 @@ class Core60(Core59):
         self.variant,self.banks = variant,{}
         super().__init__(*args,**kwargs)
 
+    def _make_bank(self):
+        return Chunks60(self.field.seed,COUNT,variant=self.variant,simd=self.simd)
+
     def bank(self,sid):
         m = self.memory
         if sid not in m.speakers:
@@ -142,7 +148,7 @@ class Core60(Core59):
         if sid not in self.banks:
             if not m.room(SLOTS+1,optional=True):
                 return None
-            self.banks[sid] = Chunks60(self.field.seed,COUNT,variant=self.variant,simd=self.simd)
+            self.banks[sid] = self._make_bank()
             m.context_slots+=SLOTS
             m.check()
         return self.banks[sid]
@@ -180,7 +186,7 @@ class Core60(Core59):
         super().restore_internal(data["base"])
         self.variant=data["variant"]
         for sid,payload in data["banks"].items():
-            b=Chunks60(self.field.seed,COUNT,variant=self.variant,simd=self.simd)
+            b=self._make_bank()
             b.restore(payload)
             self.banks[sid]=b
             self.memory.context_slots+=SLOTS

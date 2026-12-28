@@ -22,9 +22,10 @@ int mara_decay60(MaraHistory60 *h,int shift,int ticks) {
     return 0;
 }
 
-int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+static int context_step(int request,int n,uint8_t *weights,int *cooldown,const double *input,
                    int learn,MaraSparse *control,int *winner,double *similarity,
-                   MaraHistory60 *h,int variant,int shift,float beta,float *effective) {
+                   MaraHistory60 *h,int variant,int shift,float beta,float *effective,
+                   MaraExcitation61 *state,int facilitate) {
     using namespace context60;
     if(!input || !h || !effective || variant<0 || variant>3 || (shift!=2 && shift!=3)
        || !(beta>=.4f && beta<=.65f) || !control || !winner || !similarity ||
@@ -58,7 +59,7 @@ int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const double
     for(double &v:query) v/=std::sqrt(power);
 
     // The actual INT4 x INT8 loop is shared with V59. No learning on lookup.
-    int rc=mara_compete59(request,n,weights,cooldown,query,0,control,winner,similarity);
+    int rc=compete_packed(request,n,weights,cooldown,query,0,control,winner,similarity,state);
     if(rc || !learn) return rc;
     for(int i=0;i<n;i++) cooldown[i]-=cooldown[i]>0;
     float sensory=0,context=0;
@@ -89,6 +90,16 @@ int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const double
         if(!packed59::write(op,w,ptr,*control)) return MARA_INVALID;
         cooldown[i]=control->hold;
     }
+    if(state) {
+        // Compare the current sensory vector with the previous winners' trace.
+        float agreement=0;
+        for(int j=0;j<16;j++) agreement+=x[j]*h->context[j]/Q;
+        mara_decay61(state,n,1);
+        if(i>=0) {
+            state[i].fatigue+=.25f;
+            state[i].facilitation+=.5f*facilitate*unit(4*agreement);
+        }
+    }
     float share=variant==0 ? 0.f : variant==1 ? 1.f : reliability;
     for(int j=0;j<16;j++) {
         float source=(1-share)*x[j]+share*w.x[j];
@@ -99,4 +110,34 @@ int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const double
     h->familiarity+=.25f*(unit(sensory)-h->familiarity);
     h->surprise+=.25f*(1-unit(float(*similarity))-h->surprise);
     return 0;
+}
+
+int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                   int learn,MaraSparse *control,int *winner,double *similarity,
+                   MaraHistory60 *h,int variant,int shift,float beta,float *effective) {
+    return context_step(request,n,weights,cooldown,input,learn,control,winner,similarity,
+                        h,variant,shift,beta,effective,nullptr,0);
+}
+
+int mara_decay61(MaraExcitation61 *state,int n,int ticks) {
+    if(!state || n<1 || n>1000000 || ticks<0) return MARA_INVALID;
+    // Avoid subnormal fixed points after long idle intervals.
+    if(ticks>=512) { std::fill_n(state,n,MaraExcitation61{}); return 0; }
+    for(int t=0;t<ticks;t++) {
+        for(int i=0;i<n;i++) {
+            state[i].fatigue*=.75f;
+            state[i].facilitation*=.5f;
+        }
+    }
+    return 0;
+}
+
+int mara_context61(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                   int learn,MaraSparse *control,int *winner,double *similarity,
+                   MaraHistory60 *h,int variant,int shift,float beta,float *effective,
+                   MaraExcitation61 *state,int facilitate) {
+    if(!state || !control || control->hold!=0 || (facilitate!=0 && facilitate!=1))
+        return MARA_INVALID;
+    return context_step(request,n,weights,cooldown,input,learn,control,winner,similarity,
+                        h,variant,shift,beta,effective,state,facilitate);
 }

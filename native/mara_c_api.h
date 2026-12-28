@@ -174,6 +174,12 @@ MARA int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const d
                         int learn,MaraSparse *control,int *winner,double *similarity,
                         MaraHistory60 *history,int variant,int shift,float beta,float *effective);
 MARA int mara_decay60(MaraHistory60 *history,int shift,int ticks);
+typedef struct { float fatigue, facilitation; } MaraExcitation61;
+MARA int mara_context61(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                        int learn,MaraSparse *control,int *winner,double *similarity,
+                        MaraHistory60 *history,int variant,int shift,float beta,float *effective,
+                        MaraExcitation61 *state,int facilitate);
+MARA int mara_decay61(MaraExcitation61 *state,int n,int ticks);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,
