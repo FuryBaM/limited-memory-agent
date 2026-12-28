@@ -73,6 +73,7 @@ class DualMemory:
             self.priors[k] = Cell(0,b,h,n=12)
         self.fast, self.archive, self.speakers = Rows(store),Rows(store),{}
         self.working = {}
+        self.context_slots = 0
         self.clock = self.peak = self.scratch = 0
         self.check()
 
@@ -81,7 +82,7 @@ class DualMemory:
         # Reserve a token slot per identity so simultaneous replies always fit.
         return (self.vocab_size+len(self.priors)+len(self.fast)+len(self.archive)
                 +2*len(self.speakers)+len(self.working)
-                +self.scratch)
+                +self.scratch+self.context_slots)
 
     def check(self):
         if self.used>self.limit:
