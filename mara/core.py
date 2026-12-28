@@ -80,6 +80,8 @@ class SocialCore:
     def energy(self):
         return self.field.energy
 
+    idle_gain = idle.REGEN
+
     def _fade_idle(self, row):
         row.activation *= .8
 
@@ -101,7 +103,7 @@ class SocialCore:
         self.reconfig_cost = 0.
         if state.previous_energy is None:
             state.previous_energy = self.energy
-        self.field.energy = min(1., self.energy + idle.REGEN)
+        self.field.energy = min(1., self.energy + self.idle_gain)
         reg = self.self_regulation
         reg.streak = max(0, reg.streak - 1)
         self.speaker_tactics.tick()
