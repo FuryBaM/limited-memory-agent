@@ -202,7 +202,9 @@ class AssociativeMemoryLayer:
         if type(new_cap) is not int or new_cap < self.capacity:
             raise ValueError("associative resize only supports growth")
         out = type(self)(capacity=new_cap, d_assoc=self.d_assoc, frozen=self.frozen)
-        out.semantic.restore(self.semantic.dump(), new_cap // 2)
+        # Preserve the bit representation of packed traces during growth.
+        from copy import deepcopy
+        out.semantic.rows = deepcopy(self.semantic.rows)
         out._traces = [
             AssociativeTrace(
                 cue=tr.cue,

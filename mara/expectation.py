@@ -70,7 +70,7 @@ class Kernel:
             cosine = min(1., max(0., fsum(a*b for a,b in zip(x,key))))
             a = cosine**self.gamma * entry.gain * (entry.heat/(entry.heat+self.k))
             activations.append(a)
-            w = entry.weights
+            w = tuple(entry.weights)
             if w:
                 if len(w) != n*len(y) or not all(isfinite(v) for v in w):
                     raise ValueError("invalid residual matrix")

@@ -165,7 +165,10 @@ class SemanticMemory:
         return count
 
     def dump(self):
-        return [asdict(row) for row in self.rows]
+        from .precision import Packed
+        def decoded(items):
+            return {k: tuple(v) if isinstance(v, Packed) else v for k, v in items}
+        return [asdict(row, dict_factory=decoded) for row in self.rows]
 
     def restore(self, rows, cap):
         if type(rows) is not list or len(rows) > cap:
