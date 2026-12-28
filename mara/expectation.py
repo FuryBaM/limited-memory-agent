@@ -70,7 +70,16 @@ class Kernel:
             cosine = min(1., max(0., fsum(a*b for a,b in zip(x,key))))
             a = cosine**self.gamma * entry.gain * (entry.heat/(entry.heat+self.k))
             activations.append(a)
-            w = tuple(entry.weights)
+            if hasattr(entry.weights, "matvec"):
+                if n != 32 or len(y) != 32 or len(entry.weights) != n*len(y):
+                    raise ValueError("incompatible sliced matrix")
+                if a:
+                    shifted = tuple(v+d for v,d in zip(y,entry.weights.matvec(x)))
+                    scale = max(1., hypot(*shifted))
+                    y = tuple(v/scale for v in shifted)
+                w = ()
+            else:
+                w = tuple(entry.weights)
             if w:
                 if len(w) != n*len(y) or not all(isfinite(v) for v in w):
                     raise ValueError("invalid residual matrix")

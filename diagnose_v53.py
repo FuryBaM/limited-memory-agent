@@ -16,11 +16,11 @@ def fresh(seed=42, precision="mixed"):
                   metabolic_energy=MetabolicConfig(enabled=True, delta_w_scale=.045))
 
 
-def run(seed, mode):
+def run(seed, mode, factory=fresh):
     rng = Random(seed)
     words = ["".join(rng.choices("абвгдежзиклмнопрстуфхцчшыэюя", k=6)) for _ in range(6)]
     a, b, mid, end, other, lure = words
-    c = fresh(seed, mode)
+    c = factory(seed, mode)
     c.hear(other)
     c.hear(lure)
     c.advance(7)
@@ -33,9 +33,9 @@ def run(seed, mode):
     with TemporaryDirectory() as folder:
         path = Path(folder)/"state.json"
         c.save(path)
-        result["recall"] = Core53.load(path, backend="py").hear(a).text == b
+        result["recall"] = type(c).load(path, backend="py").hear(a).text == b
         for case, targets in (("reverse", [lure]*6+[end]*6), ("stable", [end]*12)):
-            copy = Core53.load(path, backend="py")
+            copy = type(c).load(path, backend="py")
             result[case] = trial(copy, a, end, targets)
             result[case+"_bytes"] = copy.payload()
     return seed, mode, result

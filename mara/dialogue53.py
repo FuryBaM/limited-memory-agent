@@ -20,13 +20,19 @@ class Core53(Core52):
         self.precision = precision
         self.rounding = Random(self.field.seed) if precision == "int4_sr" else None
 
+    def _pack(self, mode, values):
+        return Packed(mode, encode(mode, values, self.rounding))
+
+    def _restore_weights(self, mode, text, values):
+        return Packed.restore(mode, text, values)
+
     def compress(self):
         for row in transitions(self.associative):
             for name in FIELDS:
                 v = getattr(row, name)
                 if v and not isinstance(v, Packed):
                     mode = storage(self.precision, name)
-                    setattr(row, name, Packed(mode, encode(mode, v, self.rounding)))
+                    setattr(row, name, self._pack(mode, v))
 
     def hear(self, text, sid="A"):
         turn = super().hear(text, sid)
@@ -76,4 +82,4 @@ class Core53(Core52):
             for name, text in zip(FIELDS, values):
                 v = getattr(row, name)
                 if v or text != "":
-                    setattr(row, name, Packed.restore(storage(self.precision, name), text, v))
+                    setattr(row, name, self._restore_weights(storage(self.precision, name), text, v))
