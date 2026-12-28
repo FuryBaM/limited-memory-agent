@@ -305,8 +305,8 @@ int mara_rest59(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *row
     return 0;
 } catch(...) { return MARA_INVALID; }
 
-int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double *input,
-                   int learn,MaraSparse *control,int *winner,double *similarity) {
+static int compete_packed(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                   int learn,MaraSparse *control,int *winner,double *similarity,const MaraExcitation61 *state) {
     using namespace packed59;
     auto op=select_ops(request);
     if(!op.width || n<1 || n>1000000 || !weights || !cooldown || !input || !winner ||
@@ -324,7 +324,7 @@ int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double
     auto &c=*control;
     c.winners=c.skipped=c.reads=c.writes=0;
     int best=-1;
-    float score=-2;
+    float score=-2,best_rank=-2;
     for(int i=0;i<n;i++) {
         if(cooldown[i]>0) { ++c.skipped; cooldown[i]-=learn; continue; }
         int8_t q[32];
@@ -332,7 +332,13 @@ int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double
         float scale=decode(op,weights+20*i,q);
         if(scale<0) return MARA_INVALID;
         float dot=op.dot(q,query)*scale*unit;
-        if(dot>score) { best=i; score=dot; }
+        // Modulate positive excitation only. Preserve raw evidence for learning.
+        float rank=dot;
+        if(state) {
+            float gain=(1+1.6f*state[i].facilitation)/(1+1.5f*state[i].fatigue);
+            rank+=std::max(0.f,dot)*(gain-1);
+        }
+        if(rank>best_rank) { best=i; best_rank=rank; score=dot; }
     }
     *winner=best;
     *similarity=best<0 ? 0 : std::clamp(score,-1.f,1.f);
@@ -348,4 +354,9 @@ int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double
     for(auto &x:v.x) x/=mag;
     cooldown[best]=c.hold;
     return write(op,v,p,c) ? 0 : MARA_INVALID;
+}
+
+int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                   int learn,MaraSparse *control,int *winner,double *similarity) {
+    return compete_packed(request,n,weights,cooldown,input,learn,control,winner,similarity,nullptr);
 }
