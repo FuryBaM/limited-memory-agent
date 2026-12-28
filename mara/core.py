@@ -449,10 +449,21 @@ class SocialCore:
                 frozen=self.field.frozen,
             )
             if signal is not None:
+                factor = getattr(evidence, "effort_factor", 1.)
+                if not self.metabolism.enabled and hasattr(evidence, "effort_factor"):
+                    cost = EFFORT[action]*factor
+                    rep = replace(rep, action_cost=cost, total_cost=cost,
+                                  maint_burn=0., plastic_burn=0.)
+                    self.metabolism.last = rep
+                elif factor != 1.:
+                    action_cost = rep.action_cost*factor
+                    rep = replace(rep, action_cost=action_cost,
+                                  total_cost=rep.total_cost-rep.action_cost+action_cost)
+                    self.metabolism.last = rep
                 self.idle.previous_energy = None
                 # A guarded probe is a short utterance. Other non-field
                 # decisions in this path are silent safety gates.
-                if self.metabolism.enabled:
+                if self.metabolism.enabled or hasattr(evidence, "effort_factor"):
                     self.field.spend(action, cost_override=rep.total_cost)
                     if s.pending_turn and action != 'silence':
                         s.pending_turn = replace(s.pending_turn, cost_override=rep.total_cost)
@@ -507,6 +518,7 @@ class SocialCore:
     def _turn(self,o,s,nodes,signal,tokens,evidence=0.):
         m,sid = self.memory,o.speaker_id
         cost_scale = self.metabolism.effort_scale(sid, getattr(evidence, "familiarity", None))
+        cost_scale *= getattr(evidence, "effort_factor", 1.)
         active = [(n,c) for n in nodes if (c:=m.select(sid,n)) is not None]
         reasons = [f'{name}={v}' for (name,v),_ in active]
         # Predict before admitting the observation. The protected baseline is

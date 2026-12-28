@@ -51,6 +51,9 @@ class EventField(PlasticLinks):
     def record(self, layer, history, output, error, familiarity):
         pass
 
+    def modulate(self, pending, contest):
+        return pending
+
     def contextual(self, cue, history):
         rows, forecast = self.read(NEXT, cue)
         weights = dict(self.keys(cue, history))
@@ -140,6 +143,7 @@ class Core45(Core44):
             for answer in contest.activations:
                 alignment = sum(x*y for x,y in zip(now.prediction, field.encode(answer)))
                 contest.activations[answer] *= max(0., 1+now.confidence*(alignment-1))
+        pending = field.modulate(pending, contest)
         error = pending[2].surprise if pending else None
         features = dict(tokens=tokenize(text), surprise_band=band(error or 0.),
                         repetition=band(now.familiarity), contradiction="none",
