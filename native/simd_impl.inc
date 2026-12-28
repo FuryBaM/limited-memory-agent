@@ -103,6 +103,7 @@ ATTR static void delta(double *row,const double *x,double rate) {
     }
 }
 #include "transport.inc"
+#include "round58.inc"
 }
 #undef ISA
 #undef BYTES
