@@ -73,6 +73,15 @@ class Core48(Core47):
             raise ValueError("expected nonnegative elapsed seconds")
         self.advance_ns(round(seconds*SECOND))
 
+    def _step(self, index):
+        self.field.energy = self.chemistry.step(self.energy)
+
+    def _consolidate(self):
+        for row in self.associative.semantic.rows:
+            if row.role in (NEXT, LINK):
+                support = max(0., row.heat-1)/(1+row.heat)
+                row.strength += .04*self.chemistry.sleep_depth*support*(1-row.strength)
+
     def advance_ns(self, delta):
         if type(delta) is not int or delta < 0 or self.elapsed_ns+delta >= 2**63:
             raise ValueError("invalid elapsed nanoseconds")
@@ -80,15 +89,12 @@ class Core48(Core47):
         for index in range(self.elapsed_ns//STEP+1, end//STEP+1):
             if self.idle.previous_energy is None:
                 self.idle.previous_energy = self.energy
-            self.field.energy = self.chemistry.step(self.energy)
+            self._step(index)
             if index % (SECOND//STEP) == 0:
                 # Keep normal maintenance, skipping V47's externally imposed rest.
                 Core46.tick_idle(self)
                 if not self.field.frozen and not self.associative.frozen:
-                    for row in self.associative.semantic.rows:
-                        if row.role in (NEXT, LINK):
-                            support = max(0., row.heat-1)/(1+row.heat)
-                            row.strength += .04*self.chemistry.sleep_depth*support*(1-row.strength)
+                    self._consolidate()
         self.elapsed_ns = end
 
     def tick_idle(self, renderer=None):
