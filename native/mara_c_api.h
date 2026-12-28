@@ -119,6 +119,21 @@ MARA int mara_simd_project(int request, const uint8_t *matrix, const double *x, 
 MARA int mara_simd_adjust(int request, const uint8_t *matrix, const double *x,
                           const double *delta, double rate, uint8_t *out,
                           const double *draws, int *count);
+/* V56. Dense speaker and cue ids. noise[ticks*n], optional draws[ticks*n*96].
+   Output blocks hold 32 half values or one 20-byte V54 slice. */
+typedef struct {
+    int speaker, cue, dest, inhibit;
+    double strength, salience, inner[4], projection[32], origin[32], hypothesis[32], inhibition[32];
+    uint8_t blocks[3][64];
+} MaraTransition;
+typedef struct {
+    double energy, dopamine, noradrenaline, serotonin, acetylcholine, cortisol,
+           adenosine, progress, sleep_depth, persistence, spread, plasticity, replay,
+           conflict, inner_cost, hypothesis_cost;
+    int enabled, used;
+} MaraRhythm;
+MARA int mara_rest(int request, int ticks, int n, int bits, MaraRhythm *state,
+                   MaraTransition *rows, const double *noise, const double *draws);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,
