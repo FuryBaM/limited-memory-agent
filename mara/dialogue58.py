@@ -60,6 +60,11 @@ def control(seed,stride,hold):
 
 
 class Core58(Core56):
+    block_type = Resident
+
+    def _run_sparse(self,*args):
+        return native58().mara_rest58(*args)
+
     def __init__(self,*args,precision="int4_sr",rounding_seed=None,stride=16,hold=2,**kwargs):
         super().__init__(*args,precision=precision,rounding_seed=rounding_seed,**kwargs)
         seed = self.field.seed if rounding_seed is None else rounding_seed
@@ -67,7 +72,7 @@ class Core58(Core56):
 
     def _pack(self, mode, values):
         v = super()._pack(mode,values)
-        return Resident(v.data) if mode=="int4_sr" and len(v)==32 else v
+        return self.block_type(v.data) if mode=="int4_sr" and len(v)==32 else v
 
     def _batch(self,first,count):
         if self.precision!="int4_sr":
@@ -91,7 +96,7 @@ class Core58(Core56):
             blocks = []
             for j in range(2+b.inhibit):
                 v = getattr(r,VECTORS[j])
-                block = v if isinstance(v,Resident) else Resident(v.data) if v else Resident()
+                block = v if isinstance(v,self.block_type) else self.block_type(v.data) if v else self.block_type()
                 blocks.append(block)
                 b.block[j] = C.addressof(block.buf)
             refs.append(blocks)
@@ -102,7 +107,7 @@ class Core58(Core56):
         for index in range(first,first+count):
             rng = Random(digest(self.field.seed,index))
             noise.extend(rng.uniform(-cfg.noise,cfg.noise) for _ in rows)
-        check(native58().mara_rest58(self.isa,count,len(rows),C.byref(state),buf,
+        check(self._run_sparse(self.isa,count,len(rows),C.byref(state),buf,
                                      noise.buffer_info()[0],C.byref(self.sparse)))
         self.field.energy = state.energy
         c.rpe = None
@@ -142,7 +147,7 @@ class Core58(Core56):
             for r in transitions(self.associative):
                 for k in VECTORS:
                     if v:=getattr(r,k):
-                        setattr(r,k,Resident(v.data))
+                        setattr(r,k,self.block_type(v.data))
 
 
 class Chunks58:
@@ -156,10 +161,13 @@ class Chunks58:
         self.weights = C.create_string_buffer(b"".join(w.data for w in init.weights),count*20)
         self.cooldown = (C.c_int*count)()
 
+    def _compete(self,*args):
+        return native58().mara_compete58(*args)
+
     def respond(self,vector,learn=False):
         from .chunks57 import unit
         x = (C.c_double*32)(*unit(vector))
         i,score = C.c_int(),C.c_double()
-        check(native58().mara_compete58(self.isa,len(self.cooldown),self.weights,self.cooldown,
+        check(self._compete(self.isa,len(self.cooldown),self.weights,self.cooldown,
                                        x,int(learn),C.byref(self.control),C.byref(i),C.byref(score)))
         return (i.value if i.value>=0 else None),score.value
