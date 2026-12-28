@@ -37,7 +37,17 @@ class Trace:
     vectors: tuple = ()
     inner: tuple = (0., 0., 0., 0.)
 
+    origin: tuple = ()
+    hypothesis: tuple = ()
+
     def __post_init__(self):
+        for name in ("origin", "hypothesis"):
+            v = getattr(self, name)
+            if (type(v) not in (tuple, list) or len(v) not in (0, 32)
+                    or any(type(x) not in (int, float) or not -1 <= x <= 1 for x in v)
+                    or hypot(*v) > 1.0000001):
+                raise ValueError("invalid hypothesis vector")
+            setattr(self, name, tuple(v))
         for field in (self.speaker, self.role, self.cue, self.value):
             identity(field)
         if type(self.inner) not in (list, tuple) or len(self.inner) != 4:
