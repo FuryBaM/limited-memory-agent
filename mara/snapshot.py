@@ -83,6 +83,8 @@ def pack(core, *, tensor_manifest=False):
     data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
     if len(core.associative) > 0:
         data['associative'] = core.associative.dump()
+    if hasattr(core, 'elapsed_ns'):
+        data['elapsed_ns'] = core.elapsed_ns
     if hasattr(core, 'chemistry'):
         data['homeostasis'] = core.chemistry.dump()
     if core.metabolism.enabled:
@@ -148,6 +150,9 @@ def restore(cls, data, backend='auto', *, tensors=None):
         extra.add('associative')
     if 'metabolism' in data:
         extra.add('metabolism')
+    if 'elapsed_ns' in data:
+        integer(data['elapsed_ns'])
+        extra.add('elapsed_ns')
     if 'homeostasis' in data:
         extra.add('homeostasis')
     if 'brain_scale' in data:
@@ -306,9 +311,13 @@ def restore(cls, data, backend='auto', *, tensors=None):
     if 'associative' in data:
         core.associative.restore(data['associative'])
     if 'homeostasis' in data:
-        from .homeostasis import Homeostasis
         require(hasattr(core, 'chemistry'))
-        core.chemistry = Homeostasis.load(data['homeostasis'])
+        core.chemistry = type(core.chemistry).load(data['homeostasis'])
+    if 'elapsed_ns' in data:
+        require(hasattr(core, 'elapsed_ns') and 'homeostasis' in data)
+        core.elapsed_ns = data['elapsed_ns']
+    if hasattr(core, 'elapsed_ns'):
+        core.field.regen = 0.
     if 'metabolism' in data:
         core.metabolism.restore(data['metabolism'])
     return core
@@ -342,7 +351,7 @@ def restore_idle(core, data):
     unit(state.pressure)
     if state.previous_energy is not None:
         unit(state.previous_energy)
-        require(state.ticks > 0)
+        require(state.ticks > 0 or data.get("elapsed_ns", 0) >= 100_000_000)
     if state.waiting is not None:
         owner = core.memory.speakers[state.waiting]
         require(not owner.channel_only and not owner.locked and not owner.cold)

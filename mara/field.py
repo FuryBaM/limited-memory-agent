@@ -58,6 +58,8 @@ class Trace:
 
 
 class PlasticField:
+    rest_gain = REST
+
     def __init__(self, seed=0, frozen=False, regen=DEFAULT_REGEN):
         if type(seed) is not int or not 0 <= seed < 2**63 or type(frozen) is not bool:
             raise ValueError('invalid field configuration')
@@ -268,12 +270,12 @@ class PlasticField:
                 raise ValueError('insufficient energy')
             self.energy -= EFFORT[action]
             if action == 'silence':
-                self.energy = min(1., self.energy + REST)
+                self.energy = min(1., self.energy + self.rest_gain)
         else:
             cost = max(0., min(self.energy, float(cost_override)))
             self.energy -= cost
             if action == 'silence':
-                self.energy = min(1., self.energy + REST)
+                self.energy = min(1., self.energy + self.rest_gain)
             self.energy = max(0., min(1., self.energy))
         self.encounters += 1
         self.skipped += int(action in ('silence', 'brush_off'))
@@ -352,7 +354,7 @@ class PlasticField:
         self.last_action = action
         if not self.frozen and not self.plastic_frozen:
             self._grow(keys, initial)
-        recovery = min(1. - self.energy, REST + self.regen) if action == 'silence' else 0.
+        recovery = min(1. - self.energy, self.rest_gain + self.regen) if action == 'silence' else 0.
         return Trace(keys, action, risk, surprise, recovery, tokens)
 
     def profile_value(self, signal, sid):
