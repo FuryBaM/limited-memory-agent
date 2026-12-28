@@ -98,7 +98,7 @@ MARA int mara_broca_ctx_update(MaraTensor *ctx_vecs, MaraTensor *ctx_obs,
                                int64_t bucket, const char *left_utf8,
                                int64_t left_len, const char *right_utf8,
                                int64_t right_len, uint64_t seed);
-/* V54: 32 or 1024 weights, 20 bytes per 32 including float scale.
+/* V54: 32, 64 or 1024 weights, 20 bytes per 32 including float scale.
    Each full group stores two scales followed by four uint64 planes.
    Optional draws contain n uniform doubles, consumed only for nonzero blocks. */
 MARA int mara_slice_pack(const double *x, int n, const double *draws,
@@ -107,6 +107,18 @@ MARA int mara_slice_read(const uint8_t *data, int n, const double *query32,
                          double *out);
 MARA int mara_slice_update(uint64_t *planes, uint64_t increase, uint64_t decrease);
 MARA int mara_slice_dot(const uint64_t *a, const uint64_t *b, int64_t *out);
+/* V55. Request 0 for automatic dispatch. Unsupported explicit paths return -1. */
+enum { MARA_AUTO=0, MARA_SCALAR=1, MARA_AVX2=2, MARA_AVX512=3, MARA_NEON=4 };
+MARA int mara_simd_select(int request);
+/* w and x have four contiguous planes, ceil(n/64) words each. gate has
+   two planes (positive and negative update masks). Arrays do not alias. */
+MARA int mara_simd_cycle(int request, int64_t n, uint64_t *w, const uint64_t *x,
+                         const uint64_t *gate, int64_t *out);
+/* Persistent V54 residual, exactly 640 bytes. Input and delta are 32 doubles. */
+MARA int mara_simd_project(int request, const uint8_t *matrix, const double *x, double *out);
+MARA int mara_simd_adjust(int request, const uint8_t *matrix, const double *x,
+                          const double *delta, double rate, uint8_t *out,
+                          const double *draws, int *count);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,

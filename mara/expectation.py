@@ -117,5 +117,7 @@ class Kernel:
         size = len(forecast.x)*len(update.error)
         if weights and len(weights) != size:
             raise ValueError("incompatible matrix")
+        if hasattr(weights, "adjusted"):
+            return weights.adjusted(forecast.x, update.error, scale)
         delta = (scale*e*x for e in update.error for x in forecast.x)
         return tuple(a+b for a,b in zip(weights or (0.,)*size, delta))

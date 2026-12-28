@@ -53,7 +53,7 @@ int mara_slice_dot(const U *a, const U *b, int64_t *out) {
 }
 
 int mara_slice_pack(const double *x, int n, const double *draws, uint8_t *out, int *used) {
-    if (!x || !out || !used || (n!=32 && n!=1024)) return MARA_INVALID;
+    if (!x || !out || !used || (n!=32 && n!=64 && n!=1024)) return MARA_INVALID;
     *used = 0;
     const int width = std::min(64,n);
     for (int base=0; base<n; base+=width) {
@@ -92,7 +92,7 @@ int mara_slice_pack(const double *x, int n, const double *draws, uint8_t *out, i
 // Without a query return n decoded values. With a real-valued query consume
 // planes directly and write one projection per row. No quantization of inputs.
 int mara_slice_read(const uint8_t *data, int n, const double *query, double *out) {
-    if (!data || !out || (n!=32 && n!=1024)) return MARA_INVALID;
+    if (!data || !out || (n!=32 && n!=64 && n!=1024)) return MARA_INVALID;
     // Each 4-bit subset selects four coordinates of the real-valued query.
     // Reuse the same table over every plane and row, without unpacking lanes.
     double sums[8][16]={};
