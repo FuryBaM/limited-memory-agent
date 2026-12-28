@@ -56,9 +56,9 @@ struct Pool {
 
 struct Activity { double v[4]; };
 
-template<bool Double>
-double integrate(MaraRhythm &s, MaraTransition *rows,int n,Pool *p,const double *noise,
-                 const Activity *src,Activity *dst) {
+template<bool Double, class Row, class Totals>
+double integrate(MaraRhythm &s, Row *rows,int n,Totals *p,const double *noise,
+                 const Activity *src,Activity *dst,const uint8_t *winners=nullptr) {
     double d=s.sleep_depth;
     double attention=s.enabled ? 1+.8*s.acetylcholine-.3*s.adenosine : 1.;
     double gain=s.energy*(.85+.15*attention+.2*d);
@@ -77,6 +77,7 @@ double integrate(MaraRhythm &s, MaraTransition *rows,int n,Pool *p,const double 
                     .12*r.salience+replay+noise[i]*(1+d);
         double target=.5+.5*std::tanh(4*(gain*stim-inhibition-.64));
         double delta=dt*eta*(s.spread*pre*a*(1-f)-.14*f);
+        if(winners) delta*=winners[i];
         auto &out=Double ? dst[i].v : r.inner;
         out[2]=fatigue+(1-std::exp(-dt/1.6))*(a-fatigue);
         out[0]=pulse*std::exp(-dt/.35);
