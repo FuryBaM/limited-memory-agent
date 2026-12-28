@@ -145,3 +145,4 @@ int mara_simd_adjust(int request,const uint8_t *matrix,const double *x,
 #include "rest.inc"
 #include "sparse58.inc"
 #include "packed59.inc"
+#include "context60.inc"

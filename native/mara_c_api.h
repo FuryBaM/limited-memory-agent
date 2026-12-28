@@ -165,6 +165,15 @@ MARA int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const d
                         int learn,MaraSparse *control,int *winner,double *similarity);
 MARA int mara_tanh59(int request,int n,const float *x,float *y);
 MARA int mara_convert59(int n,uint8_t *blocks,int to_nibbles);
+/* V60: fixed-point history per bank, independent of its 20-byte blocks. */
+typedef struct {
+    int16_t context[16], eligible[16];
+    float familiarity, surprise;
+} MaraHistory60;
+MARA int mara_context60(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                        int learn,MaraSparse *control,int *winner,double *similarity,
+                        MaraHistory60 *history,int variant,int shift,float beta,float *effective);
+MARA int mara_decay60(MaraHistory60 *history,int shift,int ticks);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,
