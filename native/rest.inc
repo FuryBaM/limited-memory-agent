@@ -54,7 +54,11 @@ struct Pool {
     double incoming, competing, total, origin[32];
 };
 
-double integrate(MaraRhythm &s, MaraTransition *rows,int n,Pool *p,const double *noise) {
+struct Activity { double v[4]; };
+
+template<bool Double>
+double integrate(MaraRhythm &s, MaraTransition *rows,int n,Pool *p,const double *noise,
+                 const Activity *src,Activity *dst) {
     double d=s.sleep_depth;
     double attention=s.enabled ? 1+.8*s.acetylcholine-.3*s.adenosine : 1.;
     double gain=s.energy*(.85+.15*attention+.2*d);
@@ -63,7 +67,7 @@ double integrate(MaraRhythm &s, MaraTransition *rows,int n,Pool *p,const double 
     s.conflict=0;
     for(int i=0;i<n;i++) {
         auto &r=rows[i];
-        auto &[pulse,a,fatigue,f]=r.inner;
+        const auto &[pulse,a,fatigue,f]=Double ? src[i].v : r.inner;
         double pre=std::tanh(p[r.cue].incoming), rivals=p[r.cue].competing-a;
         s.conflict+=a*rivals;
         double inhibition=.16*(p[r.speaker].total-a)+.7*rivals+1.4*fatigue;
@@ -73,11 +77,12 @@ double integrate(MaraRhythm &s, MaraTransition *rows,int n,Pool *p,const double 
                     .12*r.salience+replay+noise[i]*(1+d);
         double target=.5+.5*std::tanh(4*(gain*stim-inhibition-.64));
         double delta=dt*eta*(s.spread*pre*a*(1-f)-.14*f);
-        fatigue+=(1-std::exp(-dt/1.6))*(a-fatigue);
-        pulse*=std::exp(-dt/.35);
-        a+=(1-std::exp(-dt/.34))*(target-a);
-        f+=delta;
-        burn+=dt*.012*std::pow(a,2.)+.035*std::abs(delta);
+        auto &out=Double ? dst[i].v : r.inner;
+        out[2]=fatigue+(1-std::exp(-dt/1.6))*(a-fatigue);
+        out[0]=pulse*std::exp(-dt/.35);
+        out[1]=a+(1-std::exp(-dt/.34))*(target-a);
+        out[3]=f+delta;
+        burn+=dt*.012*std::pow(out[1],2.)+.035*std::abs(delta);
     }
     return burn;
 }
@@ -111,7 +116,8 @@ bool store(MaraRhythm &s,MaraTransition &r,int bits,const double *draws) {
 }
 }
 
-int mara_rest(int request,int ticks,int n,int bits,MaraRhythm *state,MaraTransition *rows,
+template<bool Double, bool Blocked>
+static int run_rest(int request,int ticks,int n,int bits,MaraRhythm *state,MaraTransition *rows,
               const double *noise,const double *draws) try {
     using namespace rest;
     if(!state || ticks<1 || ticks>10 || n<0 || n>1000000 || (n && (!rows || !noise))
@@ -135,34 +141,71 @@ int mara_rest(int request,int ticks,int n,int bits,MaraRhythm *state,MaraTransit
     auto &s=*state;
     s.used=0;
     std::vector<Pool> pool(2*n);
+    // Transition metadata and projections stay resident. Vector writes are
+    // already independent after pooling, so only the four recurrent scalars
+    // need a second bank for the ping-pong experiment.
+    std::vector<Activity> banks(Double ? 2*n : 0);
+    Activity *src=banks.data(), *dst=Double && n ? src+n : nullptr;
+    if constexpr(Double)
+        for(int i=0;i<n;i++) std::memcpy(src[i].v,rows[i].inner,sizeof src[i].v);
     for(int t=0;t<ticks;t++) {
         rhythm(s);
         std::fill(pool.begin(),pool.end(),Pool{});
         for(int i=0;i<n;i++) {
             auto &r=rows[i];
-            pool[r.dest].incoming+=r.inner[1];
-            pool[r.cue].competing+=r.inner[1];
-            pool[r.speaker].total+=r.inner[1];
+            double a=Double ? src[i].v[1] : r.inner[1];
+            pool[r.dest].incoming+=a;
+            pool[r.cue].competing+=a;
+            pool[r.speaker].total+=a;
             for(int j=0;j<32;j++) pool[r.dest].origin[j]+=r.origin[j];
         }
-        s.inner_cost=charge(s,integrate(s,rows,n,pool.data(),n?noise+t*n:nullptr));
+        s.inner_cost=charge(s,integrate<Double>(s,rows,n,pool.data(),n?noise+t*n:nullptr,src,dst));
+        if constexpr(Double) std::swap(src,dst);
         double rate=4*s.energy*plastic(s)*s.plasticity*s.spread;
         double burn=0;
-        for(int i=0;i<n;i++) {
-            auto &r=rows[i];
-            double pre[32],diff[32];
-            std::memcpy(pre,pool[r.cue].origin,sizeof pre);
-            bound(pre);
-            std::memcpy(diff,r.hypothesis,sizeof diff);
-            double growth=dt*rate*r.inner[1]*r.strength;
-            move(r,pre,growth,1+growth*length32(pre)+dt/45,1-std::exp(-dt/.5),std::exp(-dt/120));
-            bound(r.hypothesis);
-            for(int j=0;j<32;j++) diff[j]-=r.hypothesis[j];
-            burn+=.025*length32(diff);
-            if(!store(s,r,bits,draws)) return MARA_INVALID;
+        // Gather irregular reads before streaming contiguous transitions.
+        // 16 rows + 4 KiB scratch fit in a typical 32 KiB L1 data cache.
+        constexpr int tile=Blocked ? 16 : 1;
+        alignas(64) double pre[tile][32];
+        for(int base=0;base<n;base+=tile) {
+            int count=std::min(tile,n-base);
+            for(int j=0;j<count;j++) {
+                std::memcpy(pre[j],pool[rows[base+j].cue].origin,sizeof pre[j]);
+                bound(pre[j]);
+            }
+            for(int j=0;j<count;j++) {
+                int i=base+j;
+                auto &r=rows[i];
+                double a=Double ? src[i].v[1] : r.inner[1];
+                double diff[32];
+                std::memcpy(diff,r.hypothesis,sizeof diff);
+                double growth=dt*rate*a*r.strength;
+                move(r,pre[j],a,growth,1+growth*length32(pre[j])+dt/45,
+                     1-std::exp(-dt/.5),std::exp(-dt/120));
+                bound(r.hypothesis);
+                for(int k=0;k<32;k++) diff[k]-=r.hypothesis[k];
+                burn+=.025*length32(diff);
+            }
+            for(int j=0;j<count;j++)
+                if(!store(s,rows[base+j],bits,draws)) return MARA_INVALID;
         }
         s.hypothesis_cost=charge(s,burn);
         s.inner_cost+=s.hypothesis_cost;
     }
+    if constexpr(Double)
+        for(int i=0;i<n;i++) std::memcpy(rows[i].inner,src[i].v,sizeof src[i].v);
     return 0;
 } catch(...) { return MARA_INVALID; }
+
+int mara_rest(int request,int ticks,int n,int bits,MaraRhythm *state,MaraTransition *rows,
+              const double *noise,const double *draws) {
+    return run_rest<false,false>(request,ticks,n,bits,state,rows,noise,draws);
+}
+
+int mara_rest57(int request,int ticks,int n,int bits,MaraRhythm *state,MaraTransition *rows,
+                const double *noise,const double *draws,int layout) {
+    using Run=decltype(&mara_rest);
+    static const Run run[]={mara_rest,run_rest<true,false>,run_rest<false,true>,run_rest<true,true>};
+    if(layout<0 || layout>3) return MARA_INVALID;
+    return run[layout](request,ticks,n,bits,state,rows,noise,draws);
+}

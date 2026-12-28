@@ -59,6 +59,9 @@ def prepare(core, rows):
 
 
 class Core56(Core55):
+    def _run_rest(self, *args):
+        return native_rest()(*args)
+
     def _batch(self, first, count):
         rows = transitions(self.associative)
         buf = prepare(self, rows)
@@ -79,7 +82,7 @@ class Core56(Core55):
             rng.setstate(self.rounding.getstate())
             size = count*32*sum(2+b.inhibit for b in buf)
             draws.extend(rng.random() for _ in range(size))
-        check(native_rest()(self.isa, count, len(rows), 16 if width == 64 else 4,
+        check(self._run_rest(self.isa, count, len(rows), 16 if width == 64 else 4,
                             C.byref(state), buf, noise.buffer_info()[0], draws.buffer_info()[0]))
         if self.rounding:
             if state.used == len(draws):
