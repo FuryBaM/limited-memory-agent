@@ -83,6 +83,8 @@ def pack(core, *, tensor_manifest=False):
     data['synaptic'] = core.synaptic.manifest(not tensor_manifest)
     if len(core.associative) > 0:
         data['associative'] = core.associative.dump()
+    if hasattr(core, 'dump_internal'):
+        data['internal49'] = core.dump_internal()
     if hasattr(core, 'elapsed_ns'):
         data['elapsed_ns'] = core.elapsed_ns
     if hasattr(core, 'chemistry'):
@@ -150,6 +152,8 @@ def restore(cls, data, backend='auto', *, tensors=None):
         extra.add('associative')
     if 'metabolism' in data:
         extra.add('metabolism')
+    if 'internal49' in data:
+        extra.add('internal49')
     if 'elapsed_ns' in data:
         integer(data['elapsed_ns'])
         extra.add('elapsed_ns')
@@ -313,6 +317,9 @@ def restore(cls, data, backend='auto', *, tensors=None):
     if 'homeostasis' in data:
         require(hasattr(core, 'chemistry'))
         core.chemistry = type(core.chemistry).load(data['homeostasis'])
+    if 'internal49' in data:
+        require(hasattr(core, 'restore_internal') and 'elapsed_ns' in data)
+        core.restore_internal(data['internal49'])
     if 'elapsed_ns' in data:
         require(hasattr(core, 'elapsed_ns') and 'homeostasis' in data)
         core.elapsed_ns = data['elapsed_ns']

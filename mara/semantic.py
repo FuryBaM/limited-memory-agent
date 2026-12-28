@@ -35,10 +35,16 @@ class Trace:
     heat: float = 1.
     residual: tuple = ()
     vectors: tuple = ()
+    inner: tuple = (0., 0., 0., 0.)
 
     def __post_init__(self):
         for field in (self.speaker, self.role, self.cue, self.value):
             identity(field)
+        if type(self.inner) not in (list, tuple) or len(self.inner) != 4:
+            raise ValueError("invalid internal activity")
+        for component in self.inner:
+            unit(component)
+        self.inner = tuple(self.inner)
         unit(self.strength)
         unit(self.salience)
         unit(self.activation)
