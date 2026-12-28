@@ -41,13 +41,16 @@ class HypothesisField(ResonantField):
             contest.offer(word, .4*weight)
         return super().modulate(pending, contest)
 
+    def plastic_credit(self, row, x, agreement, change, trust):
+        return self.writable*max(0., dot(row.hypothesis, x))**2 * agreement
+
     def learn(self, layer, frame, text, pending, trust):
         x = self.encode(frame.previous)
         y = self.encode(text)
         credit = 0.
         for r in self.rows:
             agreement = min(1., max(0., dot(y, self.encode(r.value))))**4
-            credit += self.writable*max(0., dot(r.hypothesis, x))**2 * agreement
+            credit += self.plastic_credit(r, x, agreement, pending[2], trust)
             r.hypothesis = feedback(r.hypothesis, x, agreement, .65*trust*self.writable)
         rows, forecast, change = pending
         eta = change.eta+(1-change.eta)*credit/(.25+credit)
@@ -83,7 +86,7 @@ class Core51(Core49):
         speaker = self.memory.speakers.get(sid)
         if not speaker or speaker.locked or speaker.cold:
             return {}
-        return HypothesisField(self, sid, text).guesses(normalize(text))
+        return self.event_type(self, sid, text).guesses(normalize(text))
 
     def new_session(self, speaker_id):
         result = super().new_session(speaker_id)

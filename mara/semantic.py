@@ -39,9 +39,10 @@ class Trace:
 
     origin: tuple = ()
     hypothesis: tuple = ()
+    inhibition: tuple = ()
 
     def __post_init__(self):
-        for name in ("origin", "hypothesis"):
+        for name in ("origin", "hypothesis", "inhibition"):
             v = getattr(self, name)
             if (type(v) not in (tuple, list) or len(v) not in (0, 32)
                     or any(type(x) not in (int, float) or not -1 <= x <= 1 for x in v)
