@@ -134,6 +134,11 @@ typedef struct {
 } MaraRhythm;
 MARA int mara_rest(int request, int ticks, int n, int bits, MaraRhythm *state,
                    MaraTransition *rows, const double *noise, const double *draws);
+/* V57 layout flags 1 = ping-pong activity, 2 = tiled vector transport.
+   Same buffers and ownership as mara_rest. */
+MARA int mara_rest57(int request, int ticks, int n, int bits, MaraRhythm *state,
+                     MaraTransition *rows, const double *noise, const double *draws,
+                     int layout);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,
