@@ -77,10 +77,11 @@ def benchmark(n=100000,repeats=7,stride=16,hold=2,simd="auto"):
                 payload_bytes=C.sizeof(blocks),metadata_bytes=C.sizeof(rows))
 
 
-def compare(seed):
+def compare(seed,agents=None):
     rng = Random(seed)
     a,b,c,d,y = ["".join(rng.choices("абвгдежзиклмнопрстуфхцчшыэюя",k=6)) for _ in range(5)]
-    agents = dict(v57=Core57(seed=seed,precision="int4_sr",backend="py",
+    if agents is None:
+        agents = dict(v57=Core57(seed=seed,precision="int4_sr",backend="py",
                              metabolic_energy=MetabolicConfig(enabled=True,delta_w_scale=.045)),
                   sr4=fresh(seed,stride=1,hold=0), sparse=fresh(seed,hold=0), v58=fresh(seed))
     results = {}

@@ -157,6 +157,14 @@ MARA int mara_sr4(int request,const double *values,uint8_t *block,uint64_t *rng)
 /* V58 isolated prototype bank. weights[n][20], cooldown[n], input[32] unit vector. */
 MARA int mara_compete58(int request,int n,uint8_t *weights,int *cooldown,const double *input,
                         int learn,MaraSparse *control,int *winner,double *similarity);
+/* V59: scale followed by 16 bytes, low nibble first, sign-magnitude.
+   flags: bit 0 approximate vector tanh, bit 1 exclude zero drive candidates. */
+MARA int mara_rest59(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
+                     const double *noise,MaraSparse *control,int flags);
+MARA int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                        int learn,MaraSparse *control,int *winner,double *similarity);
+MARA int mara_tanh59(int request,int n,const float *x,float *y);
+MARA int mara_convert59(int n,uint8_t *blocks,int to_nibbles);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,
