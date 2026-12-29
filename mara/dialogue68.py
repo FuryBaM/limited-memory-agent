@@ -57,6 +57,9 @@ class Core68(Core67):
             drop = entropy(prev)-entropy(values)
         self.passes.append((tuple(values),work,change,drop))
 
+    def _temperature(self):
+        return .04+.08*self.chemistry.noradrenaline
+
     def _levels(self,horizon):
         rng = Random(stream_seed(self.field.seed,("continue",self.decisions)))
         for i in range(horizon):
@@ -65,7 +68,7 @@ class Core68(Core67):
                               self.price/(self.price+.01))
             norm = sqrt(dot(x,x))
             x = tuple(v/norm for v in x)
-            p = probability(self.margins[i],x,.04+.08*self.chemistry.noradrenaline)
+            p = probability(self.margins[i],x,self._temperature())
             self.regulation["probabilities"].append(p)
             # Bernoulli sampling, no cut-off on any internal signal.
             if not rng.choices((False,True),(1-p,p))[0]:
@@ -94,7 +97,6 @@ class Core68(Core67):
         return error
 
     def _score(self,target):
-        rate = clip(.22*self.chemistry.plasticity)
         for i,(before,after) in enumerate(zip(self.passes,self.passes[1:])):
             old = loss(before[0][self.selected],target)
             new = loss(after[0][self.selected],target)
@@ -102,8 +104,13 @@ class Core68(Core67):
             reward = old-new-cost
             self.feedback.append(dict(level=i+1,old=old,new=new,cost=cost,reward=reward,
                                       change=after[2],entropy_drop=after[3]))
-            if self.learn_depth and not self.locked:
-                adapt(self.margins[i],self.inputs[i],reward,rate)
+        if self.learn_depth and not self.locked:
+            self._learn_passes()
+
+    def _learn_passes(self):
+        rate = clip(.22*self.chemistry.plasticity)
+        for i,item in enumerate(self.feedback):
+            adapt(self.margins[i],self.inputs[i],item["reward"],rate)
 
     def dump_internal(self):
         return dict(version=68,base=super().dump_internal(),
