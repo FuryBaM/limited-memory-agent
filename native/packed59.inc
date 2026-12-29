@@ -165,8 +165,8 @@ int mara_tanh59(int request,int n,const float *x,float *y) {
     return 0;
 }
 
-int mara_rest63(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
-                const double *noise,MaraSparse *control,int flags,float *depth) try {
+int mara_rest64(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
+                const double *noise,MaraSparse *control,int flags,float *depth,float *level) try {
     using namespace packed59;
     auto op=select_ops(request);
     if(!op.width || !state || !control || !control->rng || flags<0 || flags>3 ||
@@ -202,6 +202,8 @@ int mara_rest63(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *row
     for(int t=0;t<ticks;t++) {
         rest::rhythm(s);
         if(depth) depth[t]=float(s.sleep_depth);
+        if(level) level[t]=float(s.energy*(.35+.65*s.sleep_depth)/
+                                 (1+s.adenosine+s.cortisol));
         for(auto &g:groups) g.clear();
         std::fill(pool.begin(),pool.end(),Pool{});
         for(int i:winners) active[i]=0;
@@ -365,4 +367,9 @@ int mara_compete59(int request,int n,uint8_t *weights,int *cooldown,const double
 int mara_rest59(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
                 const double *noise,MaraSparse *control,int flags) {
     return mara_rest63(request,ticks,n,state,rows,noise,control,flags,nullptr);
+}
+
+int mara_rest63(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
+                const double *noise,MaraSparse *control,int flags,float *depth) {
+    return mara_rest64(request,ticks,n,state,rows,noise,control,flags,depth,nullptr);
 }
