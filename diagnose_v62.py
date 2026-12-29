@@ -20,8 +20,8 @@ def fresh(seed=42,precision="int4_sr",**kw):
                   metabolic_energy=MetabolicConfig(enabled=True,delta_w_scale=.045),**kw)
 
 
-def trial(seed,groups,variants,continuous=False):
-    b = Chunks62(seed)
+def trial(seed,groups,variants,continuous=False,bank_type=Chunks62,after_training=None):
+    b = bank_type(seed)
     rng = Random(seed)
     # In the stream control, track incidental pairs across boundaries too.
     last = None
@@ -38,6 +38,8 @@ def trial(seed,groups,variants,continuous=False):
             last = dest
             seen.add((src,dest))
     b.reset()
+    if after_training is not None:
+        after_training(b)
     # Freeze the trained prototypes. Random relabelling preserves edge signs,
     # topology and degree distribution, including the diagonal of zeros.
     order = rng.sample(range(8),8)
