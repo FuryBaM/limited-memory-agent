@@ -6,7 +6,7 @@ struct Candidate { float score; int id; };
 struct Ops {
     void (*decode)(const uint8_t*,int8_t*,int&);
     int (*dot)(const int8_t*,const int8_t*);
-    void (*encode)(const float*,float,uint64_t,uint64_t,uint8_t*);
+    void (*encode)(const float*,float,uint64_t,uint64_t,uint8_t*,bool);
     void (*squash)(const float*,float*);
     void (*step)(MaraSparseRow*,int,const Pool*,const double*,const uint8_t*,float,float,
                  float,float,float,float&,float&);
@@ -121,7 +121,7 @@ static bool read(const Ops &op,const uint8_t *block,Vec &v,bool add=false) {
     else for(int j=0;j<32;j++) v.x[j]=scale*q[j];
     return true;
 }
-static bool write(const Ops &op,const Vec &v,uint8_t *block,MaraSparse &c) {
+static bool write(const Ops &op,const Vec &v,uint8_t *block,MaraSparse &c,bool stochastic=true) {
     float peak=0;
     for(float x:v.x) {
         if(!std::isfinite(x)) return false;
@@ -129,9 +129,9 @@ static bool write(const Ops &op,const Vec &v,uint8_t *block,MaraSparse &c) {
     }
     float scale=peak/7;
     std::memcpy(block,&scale,4);
-    auto lo=sparse58::next(c.rng);
-    auto hi=sparse58::next(c.rng);
-    if(scale) op.encode(v.x,scale,lo,hi,block+4);
+    auto lo=stochastic ? sparse58::next(c.rng) : 0;
+    auto hi=stochastic ? sparse58::next(c.rng) : 0;
+    if(scale) op.encode(v.x,scale,lo,hi,block+4,stochastic);
     else std::memset(block+4,0,16);
     ++c.writes;
     return true;
@@ -309,7 +309,8 @@ int mara_rest64(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *row
 } catch(...) { return MARA_INVALID; }
 
 static int compete_packed(int request,int n,uint8_t *weights,int *cooldown,const double *input,
-                   int learn,MaraSparse *control,int *winner,double *similarity,const MaraExcitation61 *state) {
+                   int learn,MaraSparse *control,int *winner,double *similarity,const MaraExcitation61 *state,
+                   const float *drive=nullptr) {
     using namespace packed59;
     auto op=select_ops(request);
     if(!op.width || n<1 || n>1000000 || !weights || !cooldown || !input || !winner ||
@@ -327,7 +328,7 @@ static int compete_packed(int request,int n,uint8_t *weights,int *cooldown,const
     auto &c=*control;
     c.winners=c.skipped=c.reads=c.writes=0;
     int best=-1;
-    float score=-2,best_rank=-2;
+    float score=-2,best_rank=-3;
     for(int i=0;i<n;i++) {
         if(cooldown[i]>0) { ++c.skipped; cooldown[i]-=learn; continue; }
         int8_t q[32];
@@ -341,6 +342,7 @@ static int compete_packed(int request,int n,uint8_t *weights,int *cooldown,const
             float gain=(1+1.6f*state[i].facilitation)/(1+1.5f*state[i].fatigue);
             rank+=std::max(0.f,dot)*(gain-1);
         }
+        if(drive) rank+=drive[i];
         if(rank>best_rank) { best=i; best_rank=rank; score=dot; }
     }
     *winner=best;

@@ -25,7 +25,8 @@ int mara_decay60(MaraHistory60 *h,int shift,int ticks) {
 static int context_step(int request,int n,uint8_t *weights,int *cooldown,const double *input,
                    int learn,MaraSparse *control,int *winner,double *similarity,
                    MaraHistory60 *h,int variant,int shift,float beta,float *effective,
-                   MaraExcitation61 *state,int facilitate) {
+                   MaraExcitation61 *state,int facilitate,
+                   bool stochastic=true,const float *drive=nullptr) {
     using namespace context60;
     if(!input || !h || !effective || variant<0 || variant>3 || (shift!=2 && shift!=3)
        || !(beta>=.4f && beta<=.65f) || !control || !winner || !similarity ||
@@ -59,7 +60,7 @@ static int context_step(int request,int n,uint8_t *weights,int *cooldown,const d
     for(double &v:query) v/=std::sqrt(power);
 
     // The actual INT4 x INT8 loop is shared with V59. No learning on lookup.
-    int rc=compete_packed(request,n,weights,cooldown,query,0,control,winner,similarity,state);
+    int rc=compete_packed(request,n,weights,cooldown,query,0,control,winner,similarity,state,drive);
     if(rc || !learn) return rc;
     for(int i=0;i<n;i++) cooldown[i]-=cooldown[i]>0;
     float sensory=0,context=0;
@@ -87,7 +88,7 @@ static int context_step(int request,int n,uint8_t *weights,int *cooldown,const d
         }
         float length=std::max(1.e-8f,packed59::norm(w));
         for(float &v:w.x) v/=length;
-        if(!packed59::write(op,w,ptr,*control)) return MARA_INVALID;
+        if(!packed59::write(op,w,ptr,*control,stochastic)) return MARA_INVALID;
         cooldown[i]=control->hold;
     }
     if(state) {
@@ -140,4 +141,16 @@ int mara_context61(int request,int n,uint8_t *weights,int *cooldown,const double
         return MARA_INVALID;
     return context_step(request,n,weights,cooldown,input,learn,control,winner,similarity,
                         h,variant,shift,beta,effective,state,facilitate);
+}
+
+int mara_context72(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                   int learn,MaraSparse *control,int *winner,double *similarity,
+                   MaraHistory60 *h,int variant,int shift,float beta,float *effective,
+                   MaraExcitation61 *state,int stochastic,const float *drive) {
+    if(n!=8 || !control || control->hold!=0 || (stochastic!=0 && stochastic!=1))
+        return MARA_INVALID;
+    if(drive) for(int i=0;i<n;i++)
+        if(!(drive[i]>=-1.f && drive[i]<=1.f)) return MARA_INVALID;
+    return context_step(request,n,weights,cooldown,input,learn,control,winner,similarity,
+                        h,variant,shift,beta,effective,state,0,stochastic,drive);
 }
