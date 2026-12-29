@@ -159,11 +159,14 @@ class Core70(Core69):
         self.field.energy -= cost
         self.chemistry.exert(cost)
 
+    def _needs_dispatch(self):
+        return any(not j.done for j in self.jobs.values())
+
     def advance_ns(self,delta):
         if type(delta)!=int or delta<0 or self.elapsed_ns+delta>=2**63:
             raise ValueError("invalid elapsed nanoseconds")
         end = self.elapsed_ns+delta
-        while self.elapsed_ns//STEP<end//STEP and any(not j.done for j in self.jobs.values()):
+        while self.elapsed_ns//STEP<end//STEP and self._needs_dispatch():
             super().advance_ns(STEP-self.elapsed_ns%STEP)
             self.ticks += 1
             self._dispatch()
