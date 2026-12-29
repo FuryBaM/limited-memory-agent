@@ -108,6 +108,12 @@ class Core65(Core64):
     def _search_parameters(self,actions,records,conf,noise):
         return {"reactive":0,"one":1,"plan":MAX_DEPTH,"adaptive":MAX_DEPTH}[self.policy],noise,.08
 
+    def _levels(self,horizon):
+        return range(1,horizon+1)
+
+    def _record_pass(self,values,work):
+        pass
+
     def choose(self,state,actions,*,drive=None):
         """Reserve one real action. Drive is optional additive noise, never supervision."""
         if self.pending_action is not None:
@@ -135,7 +141,8 @@ class Core65(Core64):
             depth = 0
             horizon,noise,epsilon = self._search_parameters(actions,records,conf,noise)
             if len(actions)>1 and any(records):
-                for level in range(1,horizon+1):
+                self._record_pass(values,0)
+                for level in self._levels(horizon):
                     if self.policy=="adaptive" and level>1:
                         # A small gap leaves more opportunity to change the action.
                         first,second = sorted(map(utility,values),reverse=True)[:2]
@@ -149,6 +156,7 @@ class Core65(Core64):
                     except Exhausted:
                         break  # Charge the partial pass, never compare unequal depths.
                     values,depth = proposal,level
+                    self._record_pass(values,work[0])
             # Keep exploration and sensory perturbations paired across controllers.
             scores = [utility(v)+noise[a]+.22/(1+(r.visits if r else 0))**.5
                       for a,v,r in zip(actions,values,records)]

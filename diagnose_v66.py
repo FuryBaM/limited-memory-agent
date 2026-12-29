@@ -20,7 +20,7 @@ def avg(rows):
     return {key:mean(r[key] for r in rows) for key in rows[0]}
 
 
-def series(policy,seed,amp,slip,price,period=60,*,agent=None):
+def series(policy,seed,amp,slip,price,period=60,*,agent=None,monitor=None):
     if agent is not None:
         c = agent
     elif policy in ("plan","adaptive"):
@@ -46,6 +46,8 @@ def series(policy,seed,amp,slip,price,period=60,*,agent=None):
                                 depth=first.depth,cost=first.cost,work=first.work,
                                 skip=float(first.work==0),energy=c.energy,
                                 gain=getattr(c,"regulation",{}).get("gain",1.))))
+            if monitor is not None:
+                rows[-1][1].update(monitor(c,first,g,h))
     early = [r for i,r in rows if i>=period and i%period<period//4]
     trial = dict(seed=seed,peak=c.memory.peak,avg=avg([r for _,r in rows]),
                  early=avg(early),first=avg([r for _,r in rows[:25]]),
