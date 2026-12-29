@@ -179,6 +179,11 @@ MARA int mara_context61(int request,int n,uint8_t *weights,int *cooldown,const d
                         int learn,MaraSparse *control,int *winner,double *similarity,
                         MaraHistory60 *history,int variant,int shift,float beta,float *effective,
                         MaraExcitation61 *state,int facilitate);
+// Eight channels. Optional fatigue and additive rank drive. Rounding 0 = nearest (ties toward zero).
+MARA int mara_context72(int request,int n,uint8_t *weights,int *cooldown,const double *input,
+                   int learn,MaraSparse *control,int *winner,double *similarity,
+                   MaraHistory60 *h,int variant,int shift,float beta,float *effective,
+                   MaraExcitation61 *state,int stochastic,const float *drive);
 MARA int mara_decay61(MaraExcitation61 *state,int n,int ticks);
 typedef struct {
     uint64_t rng;

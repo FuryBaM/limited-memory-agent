@@ -24,19 +24,19 @@ TARGET static void squash(const float *x,float *y) {
     std::memcpy(y,&v,sizeof v);
 }
 
-TARGET static void encode(const float *x,float scale,uint64_t lo,uint64_t hi,uint8_t *out) {
+TARGET static void encode(const float *x,float scale,uint64_t lo,uint64_t hi,uint8_t *out,bool stochastic) {
     uint8_t code[32];
     for(int i=0;i<32;i+=WIDTH) {
         uint64_t word=i<16 ? lo : hi;
 #if WIDTH==1
         float z=std::abs(x[i])/scale;
-        float t=(((word>>(4*(i%16)))&15)+.5f)/16;
+        float t=stochastic ? (((word>>(4*(i%16)))&15)+.5f)/16 : .5f;
         int q=int(z);
         code[i]=std::min(7,q+int(z-q>t))+(x[i]<0)*8;
 #else
         F v,t;
         std::memcpy(&v,x+i,sizeof v);
-        for(int j=0;j<WIDTH;j++) t[j]=(((word>>(4*((i+j)%16)))&15)+.5f)/16;
+        for(int j=0;j<WIDTH;j++) t[j]=stochastic ? (((word>>(4*((i+j)%16)))&15)+.5f)/16 : .5f;
         F z=(v<0.f ? -v : v)/scale;
         I q=__builtin_convertvector(z,I);
         q-=z-__builtin_convertvector(q,F)>t;
