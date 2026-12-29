@@ -112,7 +112,7 @@ def probe(seeds,hold):
     return results
 
 
-def rest_speed(n,repeats,extra=None,label="D",depth_kernel=None):
+def rest_speed(n,repeats,extra=None,label="D",depth_kernel=None,noise_gain=False):
     rows,blocks,basis=fixture(n)
     convert(blocks)
     rng=Random(571)
@@ -123,6 +123,9 @@ def rest_speed(n,repeats,extra=None,label="D",depth_kernel=None):
     args=(select("auto"),10,n,C.byref(s),rows,noise.buffer_info()[0],C.byref(c),3)
     depths = (C.c_float*10)()
     decay_args = (10,depths) if depth_kernel else (10,)
+    gains = (C.c_float*10)()
+    extra_args = (depths,gains) if noise_gain else (depths,)
+    options = dict(gains=gains) if noise_gain else {}
     samples={"V59":[],label:[]}
     b=extra if extra is not None else bank("D",42,2)
     for i in range(repeats+1):
@@ -132,9 +135,9 @@ def rest_speed(n,repeats,extra=None,label="D",depth_kernel=None):
             for obj,buf in snapshot:
                 C.memmove(C.addressof(obj),buf,len(buf))
             start=perf_counter_ns()
-            rc=depth_kernel(*args,depths) if depth_kernel and mode==label else fn(*args)
+            rc=depth_kernel(*args,*extra_args) if depth_kernel and mode==label else fn(*args)
             if mode==label:
-                b.decay(*decay_args)
+                b.decay(*decay_args,**options)
             ms=(perf_counter_ns()-start)/1e7
             check(rc)
             if i:
@@ -145,7 +148,7 @@ def rest_speed(n,repeats,extra=None,label="D",depth_kernel=None):
     for _ in range(500):
         b.respond([1.]*32,True)
         start=perf_counter_ns()
-        b.decay(*decay_args)
+        b.decay(*decay_args,**options)
         decay_us.append((perf_counter_ns()-start)/1000)
     return dict(n=n,samples_ms=samples,decay_10_ticks_us=median(decay_us),paired_overhead_pct=100*(median(ratios)-1),
                 ticks_s={k:1000/median(v) for k,v in samples.items()})

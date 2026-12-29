@@ -194,6 +194,13 @@ MARA int mara_links63_observe(MaraLinks62 *s,MaraStability63 *m,int winner,float
 MARA int mara_links63_idle(MaraLinks62 *s,MaraStability63 *m,int ticks,const float *depth);
 MARA int mara_rest63(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
                      const double *noise,MaraSparse *control,int flags,float *depth);
+/* Isolated spontaneous input. entropy supplies one word per 64 ticks. */
+typedef struct { uint64_t rng; uint32_t phase; } MaraNoise64;
+MARA int mara_entropy64(uint64_t *words,int count);
+MARA int mara_links64_idle(MaraLinks62 *s,MaraStability63 *m,int ticks,const float *depth,
+    MaraNoise64 *noise,float amplitude,const float *gain,const uint64_t *entropy,int words,float *activity);
+MARA int mara_rest64(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
+                     const double *noise,MaraSparse *control,int flags,float *depth,float *gain);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,
