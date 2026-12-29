@@ -56,6 +56,10 @@ class Regulation:
 
 
 class Chunks73(Chunks72):
+    def _rank_drive(self,noise):
+        rng = Random(stream_seed(self.meta_seed,f"rank/{self.regulator.samples}"))
+        return (C.c_float*8)(*(rng.uniform(-.14,.14)*noise for _ in range(8)))
+
     def respond(self,vector,learn=False,*,isolated=False):
         if not learn or isolated or self.regime not in ("off","fatigue"):
             return super().respond(vector,learn,isolated=isolated)
@@ -64,8 +68,7 @@ class Chunks73(Chunks72):
         # Independent of the stochastic rounding stream. Read-only probes never draw.
         generated = self.drive is None
         if generated:
-            rng = Random(stream_seed(self.meta_seed,f"rank/{policy.samples}"))
-            self.drive = (C.c_float*8)(*(rng.uniform(-.14,.14)*noise for _ in range(8)))
+            self.drive = self._rank_drive(noise)
         try:
             winner,score = super().respond(vector,learn=True)
         finally:
@@ -80,6 +83,8 @@ class Chunks73(Chunks72):
 
 
 class Core73(Core72):
+    bank_type = Chunks73
+
     def __init__(self,*args,regulation="adaptive",**kw):
         self.regulator = Regulation(mode=regulation)
         self.regulator.validate()
@@ -90,7 +95,7 @@ class Core73(Core72):
         self.memory.check()
 
     def _make_bank(self):
-        b = Chunks73(self.field.seed,simd=self.simd,regime=self.regime,
+        b = self.bank_type(self.field.seed,simd=self.simd,regime=self.regime,
                      mode=self.mode,amplitude=self.amplitude,stochastic=self.stochastic)
         b.regulator,b.meta_seed = self.regulator,self.field.seed
         return b
