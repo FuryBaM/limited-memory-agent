@@ -93,15 +93,19 @@ class Core66(Core65):
         gain = clip(.45+.65*(1-familiarity)+1.4*c.noradrenaline+.35*abs(c.dopamine),0.,2.)
         epsilon = clip(.025+.07*gain)
         self._prepare_context(records,familiarity)
-        probs = self.distribution(len(actions),familiarity)
+        horizon,probs = self._budget(len(actions),familiarity)
+        self.regulation = dict(probabilities=probs,familiarity=familiarity,gain=gain,
+                               exploration=epsilon,requested=horizon)
+        return horizon,tuple(clip(x*gain,-1.) for x in noise),epsilon
+
+    def _budget(self,width,familiarity):
+        probs = self.distribution(width,familiarity)
         u = Random(stream_seed(self.field.seed,("depth",self.decisions))).random()
         horizon = 0
         while horizon<DEPTH and u>=probs[horizon]:
             u -= probs[horizon]
             horizon += 1
-        self.regulation = dict(probabilities=probs,familiarity=familiarity,gain=gain,
-                               exploration=epsilon,requested=horizon)
-        return horizon,tuple(clip(x*gain,-1.) for x in noise),epsilon
+        return horizon,probs
 
     def _finish(self):
         t = self.trace
