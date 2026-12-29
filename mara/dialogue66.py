@@ -60,6 +60,12 @@ class Core66(Core65):
     def locked(self):
         return self.field.frozen or self.field.plastic_frozen or self.associative.frozen
 
+    def _depth_value(self,depth,r):
+        return utility((r.benefit,r.harm))
+
+    def _prepare_context(self,records,familiarity):
+        pass
+
     def distribution(self,width,familiarity):
         """Softmax over total horizons. Continuing buys all intermediate passes."""
         c = self.chemistry
@@ -70,7 +76,7 @@ class Core66(Core65):
             n = r.visits
             prior = min(MAX_WORK,width*depth*(depth+1)/2)
             work = (n*r.work+prior)/(n+1)
-            value = utility((r.benefit,r.harm))*n/(n+3)
+            value = self._depth_value(depth,r)*n/(n+3)
             uncertainty = .45/sqrt(n+1)
             scores.append(value+uncertainty-price*work)
         best = max(scores)
@@ -86,6 +92,7 @@ class Core66(Core65):
         familiarity = sum(r.visits/(r.visits+3) for r in records if r)/len(actions)
         gain = clip(.45+.65*(1-familiarity)+1.4*c.noradrenaline+.35*abs(c.dopamine),0.,2.)
         epsilon = clip(.025+.07*gain)
+        self._prepare_context(records,familiarity)
         probs = self.distribution(len(actions),familiarity)
         u = Random(stream_seed(self.field.seed,("depth",self.decisions))).random()
         horizon = 0
