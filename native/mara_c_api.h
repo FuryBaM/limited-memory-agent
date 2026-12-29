@@ -188,6 +188,12 @@ typedef struct {
 MARA int mara_links62_observe(MaraLinks62 *s,int winner,float modulation);
 MARA int mara_links62_idle(MaraLinks62 *s,int ticks);
 MARA int mara_links62_probe(const MaraLinks62 *s,int cue,int hops,float *out);
+/* Per-edge fractions of a single bounded evidence budget (Q15). */
+typedef struct { uint16_t stable[64], pending[64]; } MaraStability63;
+MARA int mara_links63_observe(MaraLinks62 *s,MaraStability63 *m,int winner,float modulation);
+MARA int mara_links63_idle(MaraLinks62 *s,MaraStability63 *m,int ticks,const float *depth);
+MARA int mara_rest63(int request,int ticks,int n,MaraRhythm *state,MaraSparseRow *rows,
+                     const double *noise,MaraSparse *control,int flags,float *depth);
 /* Preserve V22 binary64 threshold behavior in the online policy. */
 MARA int mara_update64(double *weights, double *heat, int64_t *age, int64_t n,
                        int64_t index, double net, double rate, double bonus,

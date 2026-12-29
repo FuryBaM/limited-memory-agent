@@ -27,18 +27,15 @@ static void spread(const MaraLinks62 &s,const float *a,float *out) {
     }
     for(int i=0;i<N;i++) out[i]=std::clamp(next[i],-1.f,1.f);
 }
-static void age(MaraLinks62 &s) {
-    // One unbiased random address per step, including dormant connections.
-    int k=int(sparse58::next(s.rng)>>58);
-    assign(s,k,weight(s,k)*.9375f);
-}
 }
 
-int mara_links62_observe(MaraLinks62 *s,int winner,float modulation) {
+#include "stability63.inc"
+
+static int observe_link(MaraLinks62 *s,int winner,float modulation,MaraStability63 *m) {
     using namespace links62;
     if(!s || !s->rng || winner<0 || winner>=N || !(modulation>=0 && modulation<=1))
         return MARA_INVALID;
-    age(*s);
+    stability63::age(*s,m,0);
     for(int i=0;i<N;i++) {
         if(i==winner || !s->trace[i]) continue;
         // Prediction error on the entire outgoing row. Competing predictions
@@ -46,22 +43,34 @@ int mara_links62_observe(MaraLinks62 *s,int winner,float modulation) {
         float eta=.38f*modulation*s->trace[i];
         for(int j=0;j<N;j++) {
             int k=N*i+j, q=weight(*s,k);
-            if(q || j==winner) assign(*s,k,q+eta*(7*(j==winner)-q));
+            if(q || j==winner) {
+                assign(*s,k,q+eta*(7*(j==winner)-q));
+                if(m) stability63::external(*m,k,q,weight(*s,k),j==winner?1:0,eta);
+            }
         }
         int back=N*winner+i;
         int q=weight(*s,back);
         assign(*s,back,q+.18f*eta*(-7-q));
+        if(m) stability63::external(*m,back,q,weight(*s,back),-1,.18f*eta);
     }
     for(int i=0;i<N;i++) s->activity[i]=s->trace[i]=float(i==winner);
     return 0;
 }
 
-int mara_links62_idle(MaraLinks62 *s,int ticks) {
+int mara_links62_observe(MaraLinks62 *s,int winner,float modulation) {
+    return observe_link(s,winner,modulation,nullptr);
+}
+
+int mara_links63_observe(MaraLinks62 *s,MaraStability63 *m,int winner,float modulation) {
+    return m ? observe_link(s,winner,modulation,m) : MARA_INVALID;
+}
+
+static int idle_links(MaraLinks62 *s,MaraStability63 *m,int ticks,const float *depth) {
     if(!s || !s->rng || ticks<0) return MARA_INVALID;
     for(int t=0;t<ticks;t++) {
         links62::spread(*s,s->activity,s->activity);
         for(float &v:s->trace) v*=.96f;
-        links62::age(*s);
+        stability63::age(*s,m,depth?depth[t]:0);
     }
     return 0;
 }
@@ -73,4 +82,15 @@ int mara_links62_probe(const MaraLinks62 *s,int cue,int hops,float *out) {
     for(int t=0;t<hops;t++) links62::spread(*s,a,a);
     std::copy_n(a,8,out);
     return 0;
+}
+
+int mara_links62_idle(MaraLinks62 *s,int ticks) {
+    return idle_links(s,nullptr,ticks,nullptr);
+}
+
+int mara_links63_idle(MaraLinks62 *s,MaraStability63 *m,int ticks,const float *depth) {
+    if(!m) return MARA_INVALID;
+    if(depth) for(int t=0;t<ticks;t++)
+        if(!(depth[t]>=0 && depth[t]<=1)) return MARA_INVALID;
+    return idle_links(s,m,ticks,depth);
 }
