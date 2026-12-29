@@ -105,6 +105,9 @@ class Core65(Core64):
             bad += GAMMA*p*future[1]
         return good,bad
 
+    def _search_parameters(self,actions,records,conf,noise):
+        return {"reactive":0,"one":1,"plan":MAX_DEPTH,"adaptive":MAX_DEPTH}[self.policy],noise,.08
+
     def choose(self,state,actions,*,drive=None):
         """Reserve one real action. Drive is optional additive noise, never supervision."""
         if self.pending_action is not None:
@@ -130,7 +133,7 @@ class Core65(Core64):
             limit = MAX_WORK if self.price*MAX_WORK<=self.energy else int(self.energy/self.price)
             values = [self._roll(state,a,0,work,limit) for a in actions]
             depth = 0
-            horizon = {"reactive":0,"one":1,"plan":MAX_DEPTH,"adaptive":MAX_DEPTH}[self.policy]
+            horizon,noise,epsilon = self._search_parameters(actions,records,conf,noise)
             if len(actions)>1 and any(records):
                 for level in range(1,horizon+1):
                     if self.policy=="adaptive" and level>1:
@@ -149,7 +152,7 @@ class Core65(Core64):
             # Keep exploration and sensory perturbations paired across controllers.
             scores = [utility(v)+noise[a]+.22/(1+(r.visits if r else 0))**.5
                       for a,v,r in zip(actions,values,records)]
-            if explore < .08:
+            if explore < epsilon:
                 idx = int(choice*len(actions))
             else:
                 ties = [j for j,x in enumerate(scores) if x==max(scores)]
