@@ -330,6 +330,9 @@ class SocialCore:
     def process(self,packet):
         return self._process(packet, 0.)
 
+    def _language_delta(self, sid, evidence):
+        return 0.
+
     def _process(self, packet, evidence):
         obs = ObservationInput(**packet) if isinstance(packet,dict) else packet
         if not isinstance(obs,ObservationInput):
@@ -444,6 +447,7 @@ class SocialCore:
                 dw_field=self.field.last_delta_w,
                 dw_assoc=self.associative.last_delta_w,
                 dw_syn=self.synaptic.last_delta_w,
+                dw_language=self._language_delta(sid, evidence) if dialogue else 0.,
                 w_field=self.field.weight_norm_mean(),
                 w_assoc=self.associative.weight_norm_mean(),
                 w_syn=self.synaptic.weight_norm_mean(),

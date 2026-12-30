@@ -1,6 +1,6 @@
 """Memory-driven predictions compete with ordinary character continuations."""
 from .dialogue76 import Core76, LanguageField
-from .language77 import AssociativeLanguage, TRACES
+from .language77 import AssociativeLanguage
 
 
 class RecallField(LanguageField):
@@ -22,9 +22,9 @@ class Core77(Core76):
 
     def __init__(self,*args,**kw):
         super().__init__(*args,**kw)
-        if not self.memory.room(TRACES,optional=True):
+        if not self.memory.room(self.language.trace_capacity,optional=True):
             raise ValueError("insufficient V77 trace budget")
-        self.memory.context_slots += TRACES
+        self.memory.context_slots += self.language.trace_capacity
         self.memory.check()
 
     def dump_internal(self):

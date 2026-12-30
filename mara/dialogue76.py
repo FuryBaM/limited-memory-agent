@@ -26,13 +26,14 @@ class LanguageField(Core75.event_type):
     def record(self,layer,history,output,error,familiarity):
         super().record(layer,history,output,error,familiarity)
         core = self.core60
-        if self.sid==core.language_sid and core._available(self.sid):
+        if not core.meter_language and self.sid==core.language_sid and core._available(self.sid):
             core.language.learn(self.prefix)
 
 
 class Core76(Core75):
     event_type = LanguageField
     language_type = Language
+    meter_language = False
 
     def __init__(self,*args,language_sid="A",**kwargs):
         identity(language_sid)

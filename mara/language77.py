@@ -44,6 +44,8 @@ def spans(text):
 
 
 class AssociativeLanguage(Language):
+    trace_capacity = TRACES
+
     def __init__(self):
         super().__init__()
         self.context = (C.c_uint8*BYTES)()
@@ -53,7 +55,7 @@ class AssociativeLanguage(Language):
         # A bit denotes an unordered context in which the missing span occurred.
         if not others:
             return
-        if focus not in self.traces and len(self.traces)>=TRACES:
+        if focus not in self.traces and len(self.traces)>=self.trace_capacity:
             victim = min(self.traces,key=lambda x:self.traces[x][1])
             del self.traces[victim]
         bits,heat = self.traces.get(focus,(0,0))
@@ -87,6 +89,9 @@ class AssociativeLanguage(Language):
                         features[address] = max(features.get(address,0.),32*v*u)
         return dict(sorted(features.items(),key=lambda p:-p[1])[:511])
 
+    def observe_spans(self,words):
+        pass
+
     def learn(self,text):
         stats = super().learn(text)
         codes = {c:i+2 for i,c in enumerate(self.alphabet)}
@@ -102,6 +107,7 @@ class AssociativeLanguage(Language):
                               len(keys),len(codes)+2,ids,len(w),None,None)
             if result:
                 raise ValueError("invalid masked character update")
+        self.observe_spans(words)
         return stats
 
     def candidates(self,text,bridge=True):
@@ -142,7 +148,7 @@ class AssociativeLanguage(Language):
     def restore_extra(self,data):
         if (type(data)!=dict or set(data)!={"context","traces"} or type(data["context"])!=str
                 or len(data["context"])!=BYTES*2 or type(data["traces"])!=list
-                or len(data["traces"])>TRACES):
+                or len(data["traces"])>self.trace_capacity):
             raise ValueError("invalid V77 context")
         raw = bytes.fromhex(data["context"])
         if len(raw)!=BYTES:

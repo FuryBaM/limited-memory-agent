@@ -13,6 +13,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+MARA int mara_delta78(const uint8_t *before, const uint8_t *after, int bytes);
 MARA int mara_language77(uint8_t *weights,int bytes,const uint32_t *keys,const float *gain,int n,
                          int alphabet,const uint8_t *target,int size,uint8_t *out,double *scores);
 MARA int mara_language76(uint8_t *weights,int bytes,const uint32_t *prefix,int size,

@@ -62,6 +62,7 @@ class MetabolicReport:
     maint_burn: float = 0.0
     total_cost: float = 0.0
     cumulative_delta_w: float = 0.0
+    dw_language: float = 0.0
 
 
 class MetabolicPlasticity:
@@ -104,6 +105,7 @@ class MetabolicPlasticity:
         dw_field: float = 0.0,
         dw_assoc: float = 0.0,
         dw_syn: float = 0.0,
+        dw_language: float = 0.0,
         w_field: float = 0.0,
         w_assoc: float = 0.0,
         w_syn: float = 0.0,
@@ -114,7 +116,8 @@ class MetabolicPlasticity:
         dw_f = max(0.0, _finite(dw_field))
         dw_a = max(0.0, _finite(dw_assoc))
         dw_s = max(0.0, _finite(dw_syn))
-        delta_w = 0.0 if frozen else (dw_f + 0.45 * dw_a + 0.50 * dw_s)
+        dw_l = 0.0 if frozen else max(0.0, _finite(dw_language))
+        delta_w = 0.0 if frozen else (dw_f + 0.45 * dw_a + 0.50 * dw_s + dw_l)
         weight_norm = min(
             2.0,
             0.50 * max(0.0, _finite(w_field))
@@ -141,9 +144,9 @@ class MetabolicPlasticity:
         base = float(EFFORT.get(action, 0.0))
         if base == 0.0:
             action_cost = 0.0
-            plastic_burn = 0.0
+            plastic_burn = min(self.config.max_extra_cost, self.config.delta_w_scale * dw_l)
             maint_burn = self.config.weight_norm_scale * weight_norm * 0.25
-            total_cost = maint_burn
+            total_cost = maint_burn + plastic_burn
         else:
             floor = self.config.base_effort_floor
             action_cost = base * (floor + (1.0 - floor) * (1.0 - fam))
@@ -157,6 +160,7 @@ class MetabolicPlasticity:
             dw_field=dw_f,
             dw_assoc=dw_a,
             dw_syn=dw_s,
+            dw_language=dw_l,
             weight_norm=weight_norm,
             familiarity=fam,
             action_cost=action_cost,

@@ -108,3 +108,15 @@ int mara_language77(uint8_t *w,int bytes,const uint32_t *keys,const float *gain,
     }
     return count;
 } catch(...) { return MARA_INVALID; }
+
+// Squared displacement in nibble units over one utterance, including depression.
+int mara_delta78(const uint8_t *before, const uint8_t *after, int bytes) {
+    if (!before || !after || bytes < 0 || bytes > 500000) return MARA_INVALID;
+    int sum = 0;
+    for (int i = 0; i < bytes; ++i) {
+        int lo = (after[i] & 15) - (before[i] & 15);
+        int hi = (after[i] >> 4) - (before[i] >> 4);
+        sum += lo*lo + hi*hi;
+    }
+    return sum;
+}
