@@ -448,6 +448,7 @@ class SocialCore:
                 dw_assoc=self.associative.last_delta_w,
                 dw_syn=self.synaptic.last_delta_w,
                 dw_language=self._language_delta(sid, evidence) if dialogue else 0.,
+                search_cost=getattr(evidence, "search_cost", 0.) if dialogue else 0.,
                 w_field=self.field.weight_norm_mean(),
                 w_assoc=self.associative.weight_norm_mean(),
                 w_syn=self.synaptic.weight_norm_mean(),

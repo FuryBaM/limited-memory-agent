@@ -63,6 +63,7 @@ class MetabolicReport:
     total_cost: float = 0.0
     cumulative_delta_w: float = 0.0
     dw_language: float = 0.0
+    search_cost: float = 0.0
 
 
 class MetabolicPlasticity:
@@ -106,6 +107,7 @@ class MetabolicPlasticity:
         dw_assoc: float = 0.0,
         dw_syn: float = 0.0,
         dw_language: float = 0.0,
+        search_cost: float = 0.0,
         w_field: float = 0.0,
         w_assoc: float = 0.0,
         w_syn: float = 0.0,
@@ -154,7 +156,10 @@ class MetabolicPlasticity:
             maint_burn = self.config.weight_norm_scale * weight_norm
             total_cost = action_cost + plastic_burn + maint_burn
 
+        search_cost = max(0., _finite(search_cost))
+        total_cost += search_cost
         report = MetabolicReport(
+            search_cost=search_cost,
             enabled=self.enabled,
             delta_w=delta_w,
             dw_field=dw_f,
