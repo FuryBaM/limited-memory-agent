@@ -32,6 +32,7 @@ class LanguageField(Core75.event_type):
 
 class Core76(Core75):
     event_type = LanguageField
+    language_type = Language
 
     def __init__(self,*args,language_sid="A",**kwargs):
         identity(language_sid)
@@ -41,7 +42,7 @@ class Core76(Core75):
         self.memory.context_slots += RESERVE
         self.memory.check()
         self.language_sid = language_sid
-        self.language = Language()
+        self.language = self.language_type()
 
     def hear(self,text,sid="A"):
         validate(text)
@@ -58,6 +59,6 @@ class Core76(Core75):
                 raise ValueError("invalid V76 snapshot")
             identity(data["sid"])
             self.language_sid = data["sid"]
-            self.language = Language.restore(data["language"])
+            self.language = self.language_type.restore(data["language"])
             data = data["base"]
         super().restore_internal(data)

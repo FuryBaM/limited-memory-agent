@@ -13,6 +13,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+MARA int mara_language77(uint8_t *weights,int bytes,const uint32_t *keys,const float *gain,int n,
+                         int alphabet,const uint8_t *target,int size,uint8_t *out,double *scores);
 MARA int mara_language76(uint8_t *weights,int bytes,const uint32_t *prefix,int size,
                          uint8_t *ids,int count,int mode,int alphabet,double *stats);
 enum { MARA_F32 = 1, MARA_I32 = 2 };
