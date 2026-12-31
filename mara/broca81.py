@@ -69,8 +69,9 @@ class Broca:
             return 0.
         return sum(self.gain[i%32] for i in cue)/len(cue)/(1+self.strength*sum(i in self.echo for i in cue)/len(cue))
 
-    def render(self, cue, credits):
-        if not cue or credits <= 0 or not self.alphabet:
+    def plan(self, cue):
+        """Read-only motor decoding without an external emission."""
+        if not cue or not self.alphabet:
             return ""
         if (type(cue)!=tuple or len(cue)!=WIDTH or
                 not all(type(i)==int and 0<i<2**32 for i in cue)):
@@ -84,7 +85,12 @@ class Broca:
         if not n or (n>1 and scores[0]<=scores[1]) or scores[0]<sum(strength)*.5:
             return ""
         # The native beam generates symbol IDs from cue and preceding IDs.
-        plan = "".join(self.alphabet[i-2] for i in out[:LIMIT] if i)
+        return "".join(self.alphabet[i-2] for i in out[:LIMIT] if i)
+
+    def render(self, cue, credits):
+        if credits <= 0:
+            return ""
+        plan = self.plan(cue)
         # Release only complete words. No credit is spent on unvoiced symbols.
         if len(plan)>credits:
             plan = plan[:credits+1].rpartition(" ")[0]
