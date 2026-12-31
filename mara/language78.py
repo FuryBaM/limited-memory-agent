@@ -63,6 +63,9 @@ class SpreadingLanguage(AssociativeLanguage):
             return super().features(words, False)
         return super().features(self.groups(words), True)
 
+    def familiar_span(self, address):
+        return address in self.traces
+
     def groups(self, words):
         # Collapse a familiar span before pairing it with outside cues.
         # Otherwise its two halves vote together for the original example.
@@ -70,7 +73,7 @@ class SpreadingLanguage(AssociativeLanguage):
         i = 0
         while i < len(words):
             span = " ".join(words[i:i+2])
-            if i+1 < len(words) and key(span) in self.traces:
+            if i+1 < len(words) and self.familiar_span(key(span)):
                 groups.append(span)
                 i += 2
             else:
