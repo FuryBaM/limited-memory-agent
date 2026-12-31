@@ -83,6 +83,13 @@ class LocalLanguage(SpreadingLanguage):
         for row in self.contacts.values():
             row.eligibility *= factor
 
+    def stage_extra(self):
+        """Optional extra weights in the same atomic update."""
+        return None
+
+    def rollback_extra(self, checkpoint):
+        pass
+
     def integrate(self, text, pulse, prediction, energy, config, feedback=True):
         words = spans(text)
         previous, score = self.forecast
@@ -103,6 +110,7 @@ class LocalLanguage(SpreadingLanguage):
         # An utterance is one atomic packed update, never partially committed.
         change = (0., 0.)
         if energy > 0:
+            checkpoint = self.stage_extra()
             old = self.weights, self.context, self.alphabet, self.traces, self.contacts
             self.weights = type(self.weights).from_buffer_copy(self.weights)
             self.context = type(self.context).from_buffer_copy(self.context)
@@ -121,6 +129,7 @@ class LocalLanguage(SpreadingLanguage):
                 self._pulse = None
                 if not committed:
                     self.weights, self.context, self.alphabet, self.traces, self.contacts = old
+                    self.rollback_extra(checkpoint)
                     pulse.active = active
         for index, activity in pulse.active.items():
             row = self.contacts.get(index)
