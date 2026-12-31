@@ -20,6 +20,9 @@ class Competition:
     def opportunity_cost(self, cost, energy):
         return cost * (1 - energy)
 
+    def motor_cost(self, text, scale):
+        return EFFORT["engage" if text else "silence"] * scale
+
     def choose(self, plastic, signal, sid, tokens, trust, risk, surprise, cost_scale):
         # Legacy field labels only account for motor cost. Every distinct
         # (speaker, stimulus, emitted sequence) has its own learned return.
@@ -28,7 +31,7 @@ class Competition:
         mass = max(1., sum(self.activations.values()))
         for text, strength in [("", 0.), *sorted(self.activations.items())]:
             motor = "engage" if text else "silence"
-            cost = EFFORT[motor] * cost_scale
+            cost = self.motor_cost(text, cost_scale)
             if cost > plastic.energy:
                 continue
             context = (*signal, digest("emission41", sid, self.cue, text), plastic.assoc_band)

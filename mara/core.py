@@ -467,6 +467,11 @@ class SocialCore:
                     rep = replace(rep, action_cost=action_cost,
                                   total_cost=rep.total_cost-rep.action_cost+action_cost)
                     self.metabolism.last = rep
+                motor_cost = getattr(evidence, "emitted_cost", None)
+                if motor_cost is not None:
+                    rep = replace(rep, action_cost=motor_cost,
+                                  total_cost=rep.total_cost-rep.action_cost+motor_cost)
+                    self.metabolism.last = rep
                 self.idle.previous_energy = None
                 # A guarded probe is a short utterance. Other non-field
                 # decisions in this path are silent safety gates.
