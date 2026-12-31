@@ -123,6 +123,9 @@ class Areas:
                 new[dst] = merge((new[dst],1.),(incoming,.4*supply))
         return new
 
+    def compete(self, state):
+        return state
+
     def excite(self, language, text, energy, spread=True):
         words = spans(text)[-12:]
         pulse = Pulse(supply=min(1.,1.05*energy/(.05+energy)), spread=spread)
@@ -140,13 +143,14 @@ class Areas:
         heard = {j for word in words for j in code(key(word),711)}
         # Contractive feedback, with clamped external drive during this event.
         while True:
-            wave = self.step(state,pulse.supply)
+            wave = self.step(self.compete(state),pulse.supply)
             wave["b"] = {i:x/(1+SIZE*(i in heard)) for i,x in wave["b"].items()}
             updated = {k:merge((state[k],1.),(wave[k],1.)) for k in state}
             difference = sum(x-state[k].get(i,0.) for k in state for i,x in updated[k].items())
             state = updated
             if difference<1e-6:
                 break
+        state = self.compete(state)
         self.state, self.source = state, "external"
         cue, margins = [], []
         for bank in range(BANKS):
