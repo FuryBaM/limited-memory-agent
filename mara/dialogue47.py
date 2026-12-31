@@ -63,8 +63,11 @@ class Core47(Core46):
             # Surprise is unsigned. Net reward can be zero despite a mismatch.
             error = max(abs(obs.benefit-expected[0]), abs(obs.harm-expected[1]))
             self.chemistry.observe(error, self.energy)
-            self._dopamine_pulse = self.chemistry.outcome(obs.benefit, obs.harm, *expected)
+            self._dopamine_pulse = self._outcome_pulse(obs.benefit, obs.harm, *expected)
         return result
+
+    def _outcome_pulse(self, benefit, harm, expected_benefit, expected_harm):
+        return self.chemistry.outcome(benefit, harm, expected_benefit, expected_harm)
 
     def _sensory_update(self, update):
         self.chemistry.observe(update.surprise, self.energy)
