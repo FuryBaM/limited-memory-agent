@@ -156,7 +156,7 @@ class Core87(Core86):
         if self.field.frozen or self.field.plastic_frozen or self.associative.frozen:
             return result
         if obs.channel=="feedback" and pending and obs.action_token==pending[0]:
-            self.echo_policy.settle(pending[1],obs.benefit,obs.harm,pending[2])
+            self._settle_policy(pending[1],pending[2],obs)
         trace = getattr(evidence,"eligibility",())
         if trace:
             cost = self.loop_event["cost"]+getattr(evidence,"emitted_cost",0.)
@@ -164,8 +164,12 @@ class Core87(Core86):
                 self._eligibility = (self.action_token(obs.speaker_id),trace,cost)
             else:
                 # No speech receipt. Only attempted computation is charged.
-                self.echo_policy.settle(trace,0.,0.,cost)
+                self._settle_policy(trace,cost)
         return result
+
+    def _settle_policy(self,trace,cost,outcome=None):
+        b,h = (outcome.benefit,outcome.harm) if outcome else (0.,0.)
+        self.echo_policy.settle(trace,b,h,cost)
 
     def new_session(self,speaker_id):
         result = super().new_session(speaker_id)

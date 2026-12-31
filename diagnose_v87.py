@@ -83,13 +83,13 @@ def test_seed(args):
     return results
 
 
-def summarize(rows):
+def summarize(rows,modes=("v86","cold","trained")):
     summary = {}
     for task in dict.fromkeys(r["task"] for r in rows):
         group = [r for r in rows if r["task"]==task]
         n = len(group)
         result = summary[task] = dict(total=n,grounded=group[0]["expected"] is not None)
-        for name in ("v86","cold","trained"):
+        for name in modes:
             data = [r[name] for r in group]
             result[name] = dict(correct=sum(r[name]["output"]==r["expected"] for r in group),
                                 answers=sum(bool(d["output"]) for d in data),
