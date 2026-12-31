@@ -47,8 +47,10 @@ class Homeostasis:
 
     def outcome(self, benefit, harm, expected_benefit, expected_harm):
         self.rpe = ((benefit-expected_benefit)-1.5*(harm-expected_harm))/2.5
-        self.dopamine = clip(.6*self.dopamine + self.rpe, -1.)
+        baseline = .6*self.dopamine
+        self.dopamine = clip(baseline + self.rpe, -1.)
         self.cortisol += .2*harm*(1-self.cortisol)
+        return self.dopamine - baseline
 
     def exert(self, cost):
         self.adenosine = clip(.975*self.adenosine + .012 + .19*cost + .018*self.noradrenaline)
