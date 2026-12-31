@@ -60,6 +60,12 @@ class Core81(Core80):
             self.motor.settle(self.field.prev_delta)
         super()._credit(sid,speaker)
 
+    def motor_signal(self, evidence):
+        return pattern(evidence.output)
+
+    def auditory_return(self, cue, text):
+        self.motor.hear_self(cue,pattern(text))
+
     def _turn(self,o,s,nodes,signal,tokens,evidence=0.):
         decision = super()._turn(o,s,nodes,signal,tokens,evidence)
         if not isinstance(evidence,MotorCompetition):
@@ -68,7 +74,7 @@ class Core81(Core80):
         if not decision.allow_speech:
             return decision
         # The decoder has no reference to the core, candidate string or speaker.
-        cue = pattern(evidence.output)
+        cue = self.motor_signal(evidence)
         scale = self.metabolism.effort_scale(o.speaker_id, evidence.familiarity)
         price = UNIT*scale*getattr(evidence,"effort_factor",1.)
         budget = max(0.,self.energy-getattr(evidence,"search_cost",0.))
@@ -80,11 +86,11 @@ class Core81(Core80):
             s.pending_turn = None
             self.field.last_action = "silence"
             return impulse("SILENCE","none",s.trust,["motor"])
-        evidence.sources[text] = "broca81"
+        evidence.sources[text] = getattr(evidence,"motor_source","broca81")
         self.motor_event = dict(source="self", symbols=len(text), unit=price,
                                 cost=evidence.emitted_cost)
         if not self.field.frozen and not self.associative.frozen:
-            self.motor.hear_self(cue,pattern(text))
+            self.auditory_return(cue,text)
         return decision
 
     def _language_delta(self,sid,evidence):
@@ -102,9 +108,12 @@ class Core81(Core80):
             return dw
         scale = self.metabolism.config.delta_w_scale
         available = max(0.,self.energy-reserved-scale*dw)
-        motor_dw = self.motor.learn(sensory_pairs(evidence.language_input),available,scale)
+        motor_dw = self.learn_motor(evidence.language_input,available,scale)
         self.activity80["motor_dw"] = motor_dw
         return hypot(dw,motor_dw)
+
+    def learn_motor(self, text, available, scale):
+        return self.motor.learn(sensory_pairs(text),available,scale)
 
     def advance_ns(self,delta):
         super().advance_ns(delta)

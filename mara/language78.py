@@ -61,6 +61,9 @@ class SpreadingLanguage(AssociativeLanguage):
     def features(self, words, bridge=False):
         if not bridge:
             return super().features(words, False)
+        return super().features(self.groups(words), True)
+
+    def groups(self, words):
         # Collapse a familiar span before pairing it with outside cues.
         # Otherwise its two halves vote together for the original example.
         groups = []
@@ -73,4 +76,4 @@ class SpreadingLanguage(AssociativeLanguage):
             else:
                 groups.append(words[i])
                 i += 1
-        return super().features(groups, True)
+        return groups
