@@ -98,7 +98,7 @@ def summarize(rows):
     return summary
 
 
-def evaluate(training=range(100,108),testing=range(20,40),workers=2):
+def evaluate(training=range(100,108),testing=range(40,60),workers=2):
     training,testing = list(training),list(testing)
     if set(training)&set(testing):
         raise ValueError("overlapping seeds")

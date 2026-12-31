@@ -133,3 +133,24 @@ class Feedback87(TestCase):
         self.assertIsNone(c._eligibility)
         with self.assertRaises(ValueError):
             c.outcome("A",token,1.,0.)
+
+    def test_gap_uses_learned_connections(self):
+        c,q,_ = self.case()
+        _,questions = next(scenes(0))
+        direct = questions[0][1]
+        longer = questions[-1][1]
+        old = c.areas.dump()
+        self.assertAlmostEqual(c.unresolved(direct),c.unresolved(longer))
+        self.assertGreater(c.unresolved(q),c.unresolved(direct))
+        self.assertEqual(old,c.areas.dump())
+        self.assertEqual(fresh().unresolved(q),0.)
+
+    def test_frozen_does_not_update(self):
+        c,q,_ = self.case()
+        c.hear(q)
+        token = c.action_token("A")
+        original = c.echo_policy.dump()
+        c.field.frozen = True
+        c.outcome("A",token,1.,0.)
+        self.assertEqual(c.echo_policy.dump(),original)
+        self.assertIsNone(c._eligibility)

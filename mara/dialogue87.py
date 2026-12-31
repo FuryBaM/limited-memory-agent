@@ -3,6 +3,8 @@ from itertools import product
 from math import isfinite
 
 from .contracts import ObservationInput
+from .areas82 import spikes
+from .language77 import spans, key
 from .dialogue70 import QUANTUM
 from .dialogue86 import Core86, LIMIT
 
@@ -73,11 +75,30 @@ class Core87(Core86):
         self.echo_policy = Policy()
         self._eligibility = None
 
+    def unresolved(self,text):
+        # Ignore forms without experience. Measure how much of familiar
+        # input is still unsupported by a learned pair-to-motor projection.
+        lang = self.language
+        groups = lang.groups(spans(text)[-12:])
+        known = list(dict.fromkeys(w.casefold() for w in groups
+                                   if lang.familiar_span(key(w))))
+        coverage = dict.fromkeys(known,0.)
+        for i,left in enumerate(known):
+            for right in known[i+1:]:
+                cues = lang.features([left,right],False)
+                response = self.areas.links["mb"].transmit(spikes(cues,521))
+                strength = min(1.,max(response.values(),default=0.))
+                for word in (left,right):
+                    coverage[word] = max(coverage[word],strength)
+        gap = sum(1-x for x in coverage.values())/max(1,len(coverage))
+        return gap/(gap+.25)
+
     def rehearse(self,contest):
         cue,margin = contest.area_signal,contest.margin
         if not cue:
             return
         external = self.areas.state,self.areas.source
+        gap = self.unresolved(contest.language_input)
         self.areas.state = self.areas.state.copy()
         available = max(0.,self.energy-contest.search_cost)
         visits = {}
@@ -88,7 +109,7 @@ class Core87(Core86):
         try:
             while True:
                 novelty = 1-len(set(cue)&set(original))/len(original)
-                active = tiles((contest.search_cost/(QUANTUM*56),
+                active = tiles((gap,
                                 contest.prediction80[1],margin,novelty))
                 remaining = available-spent
                 scores = [self.echo_policy.value(a,active) for a in (SAY,THINK,WAIT)]
