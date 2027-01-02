@@ -95,10 +95,14 @@ class Core64(Core63):
             b.noise.rng = stream_seed(self.field.seed,sid)
         return b
 
+    def _replay_depths(self,depths):
+        pass
+
     def _run_sparse(self,isa,count,*args):
         depths,gains = (C.c_float*count)(),(C.c_float*count)()
         rc = native64().mara_rest64(isa,count,*args,self.flags,depths,gains)
         if not rc:
+            self._replay_depths(depths)
             for b in self.banks.values():
                 b.decay(count,depths,gains=gains)
         return rc

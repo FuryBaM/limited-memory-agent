@@ -90,6 +90,16 @@ class Broca:
     def render(self, cue, credits):
         if credits <= 0:
             return ""
+        if cue and isinstance(cue[0],tuple):
+            words = []
+            for signal in cue:
+                word = self.plan(signal)
+                price = len(word)+bool(words)
+                if not word or price>credits:
+                    break
+                words.append(word)
+                credits -= price
+            return " ".join(words)
         plan = self.plan(cue)
         # Release only complete words. No credit is spent on unvoiced symbols.
         if len(plan)>credits:
