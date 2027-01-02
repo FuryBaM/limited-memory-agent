@@ -9,6 +9,10 @@ from .dialogue89 import Reserve
 from .homeostasis import clip
 
 
+def contact_weight(expected,cost,energy,depth):
+    return exp((expected-.5-cost/energy-depth)/.20)
+
+
 class Initiative:
     """Only numeric activity, opaque identities and post-action outcomes enter here."""
     def __init__(self, speakers, seed, plastic=True):
@@ -39,8 +43,7 @@ class Initiative:
         if 0<cost<=self.energy:
             for sid,(weak,strong) in self.weights.items():
                 expected = weak*(1-support)+strong*support
-                net = expected-.5-cost/self.energy-self.rhythm.sleep_depth
-                scores[sid] = exp(net/.20)
+                scores[sid] = contact_weight(expected,cost,self.energy,self.rhythm.sleep_depth)
         total = sum(scores.values())
         return {k:v/total for k,v in scores.items()}
 

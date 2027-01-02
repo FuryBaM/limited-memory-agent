@@ -17,11 +17,7 @@ class AdaptiveReplay(Replay):
 
     def observe(self,x,y):
         event = super().observe(x,y)
-        # Only an external observation advances this row's evidence clock.
-        trace = self.confirmed[x]
-        decay = .6 if self.mode=="slow" else .25
-        trace[:] = [decay*v for v in trace]
-        trace[y] += (1-decay)*(self.last_seen[x]==y)
+        confirm(self.confirmed[x],self.last_seen[x],y,self.mode)
         self.last_seen[x] = y
         return event
 
@@ -30,16 +26,26 @@ class AdaptiveReplay(Replay):
 
     def read(self,x):
         raw = self.archive(x)
-        if self.mode=="v92":
-            return raw
-        evidence = self.confirmed[x]
-        exponent,scale = (4,6.) if self.mode=="slow" else (2,2.4)
-        votes = [v**exponent for v in evidence]
-        strength = sum(votes)
-        # At zero evidence, or in an empty bank, the projection is unchanged.
-        gain = 1-exp(-scale*strength)
-        mass = sum(raw)
-        fraction = gain/max(1e-15,strength)
-        if self.mode=="inhibit":
-            return [(1-gain+fraction*v)*w for w,v in zip(raw,votes)]
-        return [(1-gain)*w+fraction*v*mass for w,v in zip(raw,votes)]
+        return influence(raw,self.confirmed[x],self.mode)
+
+
+def confirm(trace,last,y,mode):
+    # Only an external observation advances this row's evidence clock.
+    decay = .6 if mode=="slow" else .25
+    trace[:] = [decay*v for v in trace]
+    trace[y] += (1-decay)*(last==y)
+
+
+def influence(raw,evidence,mode):
+    if mode=="v92":
+        return raw
+    exponent,scale = (4,6.) if mode=="slow" else (2,2.4)
+    votes = [v**exponent for v in evidence]
+    strength = sum(votes)
+    # At zero evidence, or in an empty bank, the projection is unchanged.
+    gain = 1-exp(-scale*strength)
+    mass = sum(raw)
+    fraction = gain/max(1e-15,strength)
+    if mode=="inhibit":
+        return [(1-gain+fraction*v)*w for w,v in zip(raw,votes)]
+    return [(1-gain)*w+fraction*v*mass for w,v in zip(raw,votes)]
